@@ -87,4 +87,16 @@ tmux ls  # 仅当使用了 tmux 时需要
 
 该测试不需要 Steam 登录。它只覆盖串行 HTTP 传输。游戏里的异步回调、并发、动作执行和超时降级需要另外在对局中测量。
 
+## 6. 在真实游戏中验证回包
+
+完成前面的安装和 OpenHyperAI 快照准备后，保持同一个 `DOTA2_HOME`，在项目根目录运行。
+
+```bash
+bash scripts/linux/smoke.sh
+```
+
+脚本在独立容器里启动真实 5v5，使用只读游戏资源和本次运行的脚本副本。容器无外网，Rust 仅监听容器内的回环地址。Lua 在原有技能回调之后，每隔约 10 个游戏秒发送阵营、玩家编号和序号，核对返回内容。脚本不向英雄发额外的行动指令。
+
+本次测试请求 4 倍速，限时 135 秒。输出目录为 `$DOTA2_HOME/runs/smoke-*/`。查看 `stdout.log` 的选人、比赛状态、`MIND_TICK` 和 `MIND_HTTP`，另查 `echo.log`。到达限时后游戏进程的 `exit-code` 通常为 124。脚本根据正式开局后每队 5 个玩家是否各有匹配回包、是否出现脚本异常或回包不一致来判断结果。它不判断整局胜负、丢包率或动作质量。不同阵容可能暴露额外的英雄脚本问题。
+
 [设计文档](../../docs/design.md) · [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) · [Dota 2 Linux 容器参考](https://github.com/Passerby/dota2-env/blob/ef92a74357bf88fe88128cdb0186f9f5291da172/docs/DOCKER.md)
