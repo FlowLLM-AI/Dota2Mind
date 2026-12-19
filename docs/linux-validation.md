@@ -1,6 +1,6 @@
 # Linux 环境验证记录
 
-[安装与重试](../scripts/linux/README.md) · [设计文档](design.md)
+[安装与重试](../scripts/linux/README.md) · [OpenHyperAI 兼容性排查与对照实验](openhyperai-compatibility.md) · [设计文档](design.md)
 
 ## 2026-12-20 · 第一次 Linux 验证（UTC+8）
 
@@ -62,7 +62,7 @@ OpenHyperAI 默认为非调试模式，[改写的 print](https://github.com/fore
 | 全窗口（含赛前） | 328 / 328 | 12.543 ms | 50.653 ms | 76.990 ms |
 | 进入比赛后（游戏时间 4.50 至 305.83 秒） | 308 / 308 | 12.680 ms | 48.615 ms | 76.027 ms |
 
-该实例没有记录到 Lua 运行时异常，但出现 34,879 条 `NumQueuedActions` 警告，涉及查询当前机器人及其随从以外的单位。需要单独定位调用点。测试到时由 `timeout` 结束，退出码 124，无胜负。回显没有包含 Rust 推演耗时，不能据此确认决策的 150 ms 预算，也不能推断长期丢包率。
+该实例没有记录到 Lua 运行时异常，但出现 34,879 条 `NumQueuedActions` 警告。[后续对照](openhyperai-compatibility.md)确认测试入口改变了物品回调使用的英雄。这批回显仅用于确认通信可达，不用于评估原版机器人行为。测试到时由 `timeout` 结束，退出码 124，无胜负。回显没有包含 Rust 推演耗时，不能据此确认决策的 150 ms 预算，也不能推断长期丢包率。
 
 ### 6. 后续验收
 
