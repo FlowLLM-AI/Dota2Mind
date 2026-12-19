@@ -89,16 +89,29 @@ tmux ls  # 仅当使用了 tmux 时需要
 
 ## 6. 在真实游戏中验证回包
 
-**已知限制**　当前探针会导致部分回调操作错误的英雄。回包通过只能证明通信可达。评估机器人行为前请先看[七组对照和修复建议](../../docs/openhyperai-compatibility.md)。
-
-完成前面的安装和 OpenHyperAI 快照准备后，保持同一个 `DOTA2_HOME`，在项目根目录运行。
+完成安装并准备好 OpenHyperAI 快照和 Rust 编译器后，保持同一个 `DOTA2_HOME`，在项目根目录任选一种方式启动。回归测试使用[固定阵容](../../docs/openhyperai-compatibility.md)，便于复查敌法师和 Kez。
 
 ```bash
-bash scripts/linux/smoke.sh
+bash scripts/linux/smoke.sh --regression  # 指定 10 个玩家位的英雄
+bash scripts/linux/smoke.sh               # 由 OpenHyperAI 选人
+bash scripts/linux/smoke.sh --regression --timescale 16  # 手动指定倍速
 ```
 
-脚本在独立容器里启动真实 5v5，使用只读游戏资源和本次运行的脚本副本。容器无外网，Rust 仅监听容器内的回环地址。Lua 在原有技能回调之后，每隔约 10 个游戏秒发送阵营、玩家编号和序号，核对返回内容。脚本不向英雄发额外的行动指令。
+两种模式都用 [stage.lua](probe/stage.lua) 修改本局副本，保留原始回调入口，保护空技能槽、检查目标视野并减少重复吃树。快照中找不到预期代码、匹配次数不符或改后 Lua 语法错误都会中止启动。原始快照和游戏资源保持不变。
 
-本次测试请求 4 倍速，限时 135 秒。输出目录为 `$DOTA2_HOME/runs/smoke-*/`。查看 `stdout.log` 的选人、比赛状态、`MIND_TICK` 和 `MIND_HTTP`，另查 `echo.log`。到达限时后游戏进程的 `exit-code` 通常为 124。脚本根据正式开局后每队 5 个玩家是否各有匹配回包、是否出现脚本异常或回包不一致来判断结果。它不判断整局胜负、丢包率或动作质量。不同阵容可能暴露额外的英雄脚本问题。
+容器禁用外网，Rust 只监听容器内的回环地址。Lua 在原技能回调后约每 10 个游戏秒发送阵营、玩家编号和序号，逐条核对返回内容。采样不会下达额外动作。游戏进程限时 135 秒，到时退出码为 124。用外层脚本的退出码判断验收结果，0 表示通过。
+
+默认请求 32 倍速。`--timescale` 接受正整数，设为 1 可按原速运行。以输出的 `Observed speed` 为准，计算方式为开局后首尾采样的 `DotaTime()` 差除以 `RealTime()` 差。选人和加载单独耗时，完整运行的平均速度还会受它们影响。参见[倍速实测](../../docs/linux-validation.md)。
+
+[验收脚本](probe/verify.awk) 要求正式开局后双方各 5 个玩家都有匹配回包。漏回、重复、错配、固定阵容不符，或全窗口出现脚本异常、跨单位调用、读取不可见目标等警告均判失败。赛前发出、开局后才收到的回包不计入正式样本。限时截断的未完成请求也会导致失败，需看日志判断原因。通过不代表完赛或策略有效。
+
+每次运行打印独立的 `run=...` 目录，内含 `lineup`、`timescale`、`stdout.log`、`echo.log` 和 `exit-code`。验收时保存 `summary.txt`，包含实际速度、回包和各类引擎拒单计数。拒单用于诊断动作，单独出现不影响通信验收。可单独测试验收逻辑或复查新版日志。
+
+```bash
+bash scripts/linux/probe/test-verify.sh  # 离线，不需要 Steam 或 Docker
+(cd scripts/linux/probe && lua5.2 test-tango.lua)  # 需要 Lua 5.2
+# 将 run 设为脚本打印的目录后执行
+awk -v lineup="$(cat "$run/lineup")" -f scripts/linux/probe/verify.awk "$run/stdout.log"
+```
 
 [设计文档](../../docs/design.md) · [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) · [Dota 2 Linux 容器参考](https://github.com/Passerby/dota2-env/blob/ef92a74357bf88fe88128cdb0186f9f5291da172/docs/DOCKER.md)

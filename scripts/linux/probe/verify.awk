@@ -1,0 +1,53 @@
+# Only match replies to requests issued during the actual match.
+BEGIN {
+    split("antimage bane bristleback jakiro shadow_shaman kez lycan legion_commander mirana disruptor", roster)
+}
+/DOTA_GAMERULES_STATE_GAME_IN_PROGRESS/ { active = 1 }
+/Script Runtime Error|Script Compile Error|MIND_ERROR|FATAL ERROR|[Ee]rror loading script/ { errors++ }
+/currently running bot or its minions/ { ownership++ }
+/called on an entity.*cannot be seen/ { visibility++ }
+/tried to execute invalid order/ {
+    rejected++
+    reason = $0
+    sub(/^.*tried to execute invalid order /, "", reason)
+    reasons[reason]++
+}
+$1 == "MIND_TICK" {
+    key = $2 SUBSEP $3 SUBSEP $8
+    if ((NF != 8 && NF != 9) || $2 !~ /^[23]$/ || $3 !~ /^[0-9]+$/ || $8 !~ /^[0-9]+$/ || key in sent) {
+        bad++
+        next
+    }
+    sent[key] = active ? 1 : 0
+    if (!active) next
+    # Older logs lack the unscaled timestamp. Exclude pregame and startup.
+    if (NF == 9) {
+        if (!timed) { startGame = $5; startReal = $9; timed = 1 }
+        gameSeconds = $5 - startGame
+        realSeconds = $9 - startReal
+    }
+    if (lineup == "regression" && ($3 > 9 || $2 != ($3 < 5 ? 2 : 3) || $4 != "npc_dota_hero_" roster[$3+1])) wrong++
+    if ($3 in side && side[$3] != $2) wrong++
+    side[$3] = $2
+    requests++
+}
+$1 == "MIND_HTTP" {
+    key = $2 SUBSEP $3 SUBSEP $6
+    if (NF != 6 || !(key in sent) || key in received || $4 != "ok") {
+        bad++
+        next
+    }
+    received[key] = 1
+    if (!sent[key]) next
+    replies++
+    if (!answered[$2,$3]++) team[$2]++
+}
+END {
+    printf "In-game echoes: Radiant %d/5, Dire %d/5, replies %d/%d, invalid %d, wrong lineup %d.\n", team[2],team[3],replies,requests,bad,wrong
+    printf "Script/probe/fatal errors %d, cross-unit warnings %d, visibility warnings %d.\n",errors,ownership,visibility
+    printf "Rejected orders (diagnostic only): %d.\n", rejected
+    for (reason in reasons) printf "  %d x %s\n", reasons[reason], reason
+    if (realSeconds > 0)
+        printf "Observed speed: %.2fx (%.2f game seconds / %.2f real seconds).\n", gameSeconds/realSeconds, gameSeconds, realSeconds
+    exit !(active && team[2]==5 && team[3]==5 && requests==replies && !wrong && !errors && !bad && !ownership && !visibility)
+}
