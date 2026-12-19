@@ -17,4 +17,10 @@ bash scripts/linux/dota.sh check
 
 `$DOTA2_HOME/login` 包含私人登录状态，不提交、不共享、不挂载给对局容器。`$DOTA2_HOME/game` 是 Steam 安装根目录。切换账号或更换服务器时应单独管理登录状态。
 
+## 单独检查 Lua 与 Rust 的本机通信
+
+准备好镜像和可用的 Rust 编译器（1.65 以上）后，执行 `bash scripts/linux/probe.sh`。可用 `RUSTC` 指定编译器。脚本在无外网容器里启动一个只监听回环地址的 Rust 服务。LuaSocket 轮流用 10 个模拟机器人编号发送 100 轮请求，逐条比较响应，输出往返耗时。
+
+该测试不需要 Steam 登录。它只覆盖串行 HTTP 传输。游戏里的异步回调、并发、动作执行和超时降级需要另外在对局中测量。
+
 [设计文档](../../docs/design.md) · [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) · [Dota 2 Linux 容器参考](https://github.com/Passerby/dota2-env/blob/ef92a74357bf88fe88128cdb0186f9f5291da172/docs/DOCKER.md)
