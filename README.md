@@ -6,7 +6,7 @@ Dota2Mind aims to coordinate five heroes in a local Dota 2 lobby. Lua handles im
 
 **Status · Environment validation.** The [Linux setup](scripts/linux/README.md) prepares SteamCMD and checks the game files. The first engine milestone is a one-hero test of the Lua–Rust connection. There is no playable Dota2Mind bot or benchmark result yet.
 
-[中文设计文档](docs/design.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
+[中文设计文档](docs/design.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
 
 ## How a decision works
 
