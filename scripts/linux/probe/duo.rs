@@ -3,11 +3,27 @@ mod http;
 mod tactics;
 use std::{env, io, net::TcpListener, thread, time::Duration};
 
+// Experimental intervention after scoring. All arms use the same observations.
+#[derive(Clone, Copy)]
+enum Arm { Now, Later, Retreat }
+
+impl Arm {
+    fn order(self, held: bool) -> &'static str {
+        match self {
+            Self::Now => "blink",
+            Self::Later if !held => "hold",
+            Self::Later => "blink",
+            Self::Retreat => "stop",
+        }
+    }
+}
+
 #[derive(Default)]
 struct Plan {
     id: u32,
     last: [u32; 3],
     scoring: bool,
+    arm: Option<Arm>,
     support: bool,
     eta: Option<(u32, u32)>,
     held: Option<u32>,
@@ -34,7 +50,8 @@ impl Plan {
             if cd > 60000 || (player == 2 && cd != 0) { return None; }
             Some((time, cd))
         } else { None };
-        if !(1..=2).contains(&player) || !(1..=3).contains(&id)
+        let rounds = if self.arm.is_some() { 5 } else { 3 };
+        if !(1..=2).contains(&player) || !(1..=rounds).contains(&id)
             || id < self.id || id > self.id + 1 || seq <= self.last[player]
             || !body.starts_with(&header) || parts.next().is_some() { return None; }
         match (player, event) {
@@ -44,7 +61,7 @@ impl Plan {
         }
         if id != self.id {
             if event != "ready" { return None; }
-            *self = Plan { id, last: self.last, scoring: self.scoring, ..Plan::default() };
+            *self = Plan { id, last: self.last, scoring: self.scoring, arm: self.arm, ..Plan::default() };
         }
         self.last[player] = seq;
         if event == "cancel" { self.revoked = true; }
@@ -64,6 +81,7 @@ impl Plan {
                             let ready = cd.saturating_sub(now - sample);
                             let (action, trace) = tactics::decide(ready, self.held.is_none());
                             println!("score {id} {seq} {now} {sample} {cd} {trace}");
+                            let action = self.arm.map_or(action, |a| a.order(self.held.is_some()));
                             match action {
                                 "blink" => self.started = true,
                                 "hold" => self.held = Some(now),
@@ -97,7 +115,14 @@ fn main() -> io::Result<()> {
     if run == "--build" { println!("{}", tactics::BUILD); return Ok(()); }
     if scoring { assert_eq!(env::args().nth(3).as_deref(), Some(tactics::BUILD)); }
     let listener = TcpListener::bind("127.0.0.1:4101")?;
-    let mut plan = Plan { scoring, ..Plan::default() };
+    let arm = match env::args().nth(4).as_deref() {
+        None | Some("") => None,
+        Some("now") if scoring => Some(Arm::Now),
+        Some("later") if scoring => Some(Arm::Later),
+        Some("retreat") if scoring => Some(Arm::Retreat),
+        _ => panic!("invalid comparison arm"),
+    };
+    let mut plan = Plan { scoring, arm, ..Plan::default() };
     println!("ready {run}");
     for socket in listener.incoming() {
         let stream = socket?;
@@ -193,5 +218,32 @@ mod scoring_tests {
         observed(&mut p, 2, 5, 3799, 0, "wait");
         observed(&mut p, 2, 6, 3800, 0, "stop");
         observed(&mut p, 1, 4, 4000, 0, "stop");
+    }
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+
+    #[test]
+    fn force_only_after_fresh_opportunity_and_keep_cancellation() {
+        for (arm, expected) in [(Arm::Now, "blink"), (Arm::Later, "hold"), (Arm::Retreat, "stop")] {
+            let mut p = Plan { arm: Some(arm), scoring: true, ..Plan::default() };
+            let mut send = |body: &str, action: &str| {
+                let (reply, delay) = p.handle(body, "run").unwrap();
+                assert!(reply.ends_with(&format!(",\"{action}\",150]")));
+                assert_eq!(delay, 0);
+            };
+            send(r#"[1,"run",2,2,1,1,6,"ready",2000,0]"#, "wait");
+            send(r#"[1,"run",2,1,1,1,6,"ready",2000,4500]"#, "wait");
+            send(r#"[1,"run",2,2,2,1,6,"ready",2000,0]"#, expected);
+            if expected == "hold" {
+                send(r#"[1,"run",2,2,3,1,6,"ready",3200,0]"#, "wait");
+                send(r#"[1,"run",2,1,2,1,6,"ready",3200,3300]"#, "wait");
+                send(r#"[1,"run",2,2,4,1,6,"ready",3200,0]"#, "blink");
+            }
+            send(r#"[1,"run",2,1,3,1,6,"cancel"]"#, "stop");
+            send(r#"[1,"run",2,2,5,1,6,"ready",3300,0]"#, "stop");
+        }
     }
 }

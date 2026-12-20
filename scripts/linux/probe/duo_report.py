@@ -15,11 +15,11 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def parse(line):
+def parse(line, rounds=3):
     (_, plan, actor, t, real, event, seq, value, x, y, d, taunt, cd, phase, blink, queue) = line.split()
     row = Row(int(plan), int(actor), float(t), float(real), event, int(seq), value, float(x),
               float(y), float(d), int(taunt), float(cd), int(phase), float(blink), int(queue))
-    require(row.plan in (1, 2, 3) and row.player in (1, 2) and row.taunt in (0, 1)
+    require(1 <= row.plan <= rounds and row.player in (1, 2) and row.taunt in (0, 1)
             and row.phase in (0, 1) and row.queue >= 0 and row.cd >= 0 and row.blink >= 0
             and all(map(math.isfinite, (row.t, row.real, row.x, row.y, row.distance, row.cd, row.blink))),
             "invalid sample")
@@ -32,7 +32,7 @@ def one(rows, event, value=None):
     return found[0]
 
 
-def reconcile(rows, service, run, scoring=False):
+def pair_messages(rows, service, run, scoring):
     sends, replies = {}, {}
     last = {1: 0, 2: 0}
     for r in rows:
@@ -59,6 +59,11 @@ def reconcile(rows, service, run, scoring=False):
                 "delay mismatch")
         decisions[key] = intent
     require(sends.keys() == decisions.keys(), "missing Rust decision")
+    return sends, decisions
+
+
+def reconcile(rows, service, run, scoring=False):
+    sends, decisions = pair_messages(rows, service, run, scoring)
     for plan in (1, 2, 3):
         actions = [v for k, v in decisions.items() if k[0] == plan and v not in ("wait", "issued")]
         expected = ["blink", "ack", "follow"] + (["ack"] if plan == 1 else ["stop", "stop"])

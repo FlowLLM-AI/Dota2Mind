@@ -260,6 +260,38 @@ bash scripts/linux/smoke.sh --tactics --timescale 8
 
 对 `--tactics` 日志逐次复核实时评分。对 `--duo` 旧日志只取第一轮正常跟进，改变队友冷却做离线比较。测试在内存中修改时间、得分、回执和位置，检查报告能否拒绝不一致的数据。原始文件不变。
 
+<a id="compare"></a>
+
+### 同一局面强制执行三种动作
+
+在已完成安装的 Linux 主机上运行，环境与 `--tactics` 相同。每条命令并发启动三个隔离容器，各自上限 4 CPU、6 GiB。每局含五轮，按需选择一档。
+
+```bash
+python3 -IB scripts/linux/probe/compare.py run --timescale 4
+python3 -IB scripts/linux/probe/compare.py run --timescale 8
+```
+
+启动器在三局里分别使用 `--compare now`、`--compare later`、`--compare retreat`。三局共用同一套 [场景](probe/compare_setup.lua)，服务器在每轮前归位、恢复生命和魔法并设置技能冷却。第 2、27、52、77、102 游戏秒开始采样，每轮观察 9 秒。先运行原评分，再替换斧王的入场选择。队友仍要确认控制才施法，等待期间失去目标会直接取消。
+
+输出的每行是一组配对。前三个数为场景号、蚀脑剩余冷却毫秒、狼人尝试离开的相对秒数，随后是模型原建议和三种执行结果。每种结果依次为控制期间蚀脑伤害、全部蚀脑伤害、斧王承伤、嘲讽持续毫秒。末列为三组中最高的控制期伤害减去原建议对应组的控制期伤害。零也可能代表三组都没有命中，需同时看承伤列。参见[对照实验与局限](../../docs/02-architecture.md#compare)。
+
+复核时将 `now`、`later`、`retreat` 设为该批次输出的三个目录。保留原目录名及其中的 `arm`、`build-id`、`timescale`、`tactics`、`vscripts/`、`stdout.log` 和 `tactics.log`。以下命令只执行当前项目重新编译的评分程序。
+
+```bash
+(
+  set -e
+  p=scripts/linux/probe
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/compare.py" report "$tmp/trial" "$now" "$later" "$retreat"
+  TACTICS_BIN="$tmp/trial" COMPARE_RUNS="$now:$later:$retreat" python3 -B "$p/test_compare.py"
+)
+```
+
+`MIND_BASE` 记录三名英雄每轮的起始坐标、生命和魔法。`MIND_TRY`、`MIND_LOCK`、`MIND_AWAY` 分别记录尝试离开、控制开始或结束、实际移走。`MIND_HURT` 记录服务器伤害事件，末列是伤害发生当时的嘲讽标记。`MIND_CLOSE` 记录该轮事件总数。报告会拒绝缺组、初始状态不一致、评分无法回放、动作不符、缺少伤害事件或撤退未完成的批次。重复测试时保留完整批次，避免从不同局中挑选对自己有利的分支。
+
 <a id="team"></a>
 
 ### 十人同时上报与多核基准

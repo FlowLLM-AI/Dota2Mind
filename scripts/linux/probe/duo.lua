@@ -1,6 +1,8 @@
 -- Private fixture. Only Axe and Bane communicate, through the match-local service.
 local cfg = require(GetScriptDirectory() .. "/run_id")
 local run, scoring = cfg.run, cfg.mode == "tactics"
+local rounds = cfg.compare and 5 or 3
+local window = cfg.compare and 9 or 6
 local homes = {Vector(-1950,850,0), Vector(-2250,1350,0)}
 local back = Vector(-2410,700,0)
 local skills = {"bane_brain_sap", "axe_berserkers_call"}
@@ -126,7 +128,7 @@ function Think()
     if id == 6 then
         if not b:HasModifier("modifier_axe_berserkers_call") then
             local point = Vector(-1600,1030,0)
-            if t < 50 and GetUnitToLocationDistance(b,point) > 30 then b:Action_MoveToLocation(point)
+            if not cfg.compare and t < 50 and GetUnitToLocationDistance(b,point) > 30 then b:Action_MoveToLocation(point)
             else b:Action_ClearActions(true) end
         end
         return
@@ -139,14 +141,14 @@ function Think()
         return
     end
     if t < 2 then return end
-    local trial = math.min(3, math.floor((t-2)/25)+1)
+    local trial = math.min(rounds, math.floor((t-2)/25)+1)
     local elapsed = t - (trial-1)*25 - 2
     if trial ~= plan then
         plan, s = trial, {learned=true, pending={}}
         log("start")
     end
     if s.ended then
-        if plan == 3 and elapsed > 7 then
+        if plan == rounds and elapsed > window + 1 then
             s.done = true
             if id == 2 then print(scoring and "MIND_TACTICS_END ok" or "MIND_DUO_END ok") end
         end
@@ -206,10 +208,10 @@ function Think()
         s.tick, s.phase = t, q:IsInAbilityPhase()
         log("tick")
     end
-    if elapsed >= 6 then
+    if elapsed >= window then
         log("end")
         s.ended = true
-        if plan < 3 then
+        if plan < rounds then
             b:Action_ClearActions(true)
             b:Action_MoveToLocation(homes[id])
         end
