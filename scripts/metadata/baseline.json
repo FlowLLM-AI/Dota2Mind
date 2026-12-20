@@ -1,0 +1,122 @@
+{
+  "axe_berserkers_call": {
+    "bonus_armor": [
+      12,
+      13,
+      14,
+      15
+    ],
+    "cast_points": [
+      0.3
+    ],
+    "cast_ranges": [
+      0
+    ],
+    "cooldowns": [
+      18,
+      16,
+      14,
+      12
+    ],
+    "duration": [
+      2.1,
+      2.4,
+      2.7,
+      3
+    ],
+    "mana_costs": [
+      90,
+      100,
+      110,
+      120
+    ],
+    "radius": [
+      315
+    ]
+  },
+  "axe_culling_blade": {
+    "cast_points": [
+      0.3
+    ],
+    "cast_ranges": [
+      175
+    ],
+    "cooldowns": [
+      80,
+      75,
+      70
+    ],
+    "damage": [
+      275,
+      375,
+      475
+    ],
+    "mana_costs": [
+      100,
+      125,
+      150
+    ]
+  },
+  "bane_brain_sap": {
+    "brain_sap_damage": [
+      90,
+      160,
+      230,
+      300
+    ],
+    "cast_points": [
+      0.2
+    ],
+    "cast_ranges": [
+      625
+    ],
+    "cooldowns": [
+      17,
+      15,
+      13,
+      11
+    ],
+    "mana_costs": [
+      105,
+      120,
+      135,
+      150
+    ]
+  },
+  "client": 7045,
+  "heroes": {
+    "count": 128,
+    "sha256": "90b09f456100d492ca91a2273b244a1465149d562d8669a091ab4370909d47a1"
+  },
+  "item_blink": {
+    "blink_damage_cooldown": [
+      3
+    ],
+    "blink_range": [
+      1200
+    ],
+    "blink_range_clamp": [
+      960
+    ],
+    "cast_points": [
+      0
+    ],
+    "cast_ranges": [
+      1200
+    ],
+    "cooldowns": [
+      15
+    ],
+    "item_cost": [
+      2250
+    ],
+    "mana_costs": [
+      0
+    ]
+  },
+  "items": {
+    "count": 566,
+    "sha256": "67467140882a9f9579cfdb0c591545bc5b57418fa95370a959c5aca5e871aae4"
+  },
+  "patch": "7.42a"
+}

@@ -1,0 +1,89 @@
+# 游戏元数据与版本更新
+
+[返回设计索引](design.md) · [定时任务](../.github/workflows/metadata.yml) · [检查记录](https://github.com/FlowLLM-AI/Dota2Mind/actions/workflows/metadata.yml)
+
+**只用 Valve 官方数据驱动更新。** 官网负责发现变化，Linux 对战机安装的游戏文件提供对应版本的配置，真实对局验证机制。局内血蓝、可见性、技能是否可用等由 [Lua 观测](01-bot-api.md)提供。社区项目仅供研究。
+
+## 发现变化后，先分析，再提 Issue
+
+[GitHub Actions](../.github/workflows/metadata.yml) 每 6 小时检查一次，计划时间为北京时间 02:17、08:17、14:17、20:17。可在默认分支手动运行。检查只使用公开接口，无需 Steam 账号、服务器 SSH 或第三方数据服务。
+
+| 监测对象 | 比较方式 | 需要关注的影响 |
+| --- | --- | --- |
+| [Valve 客户端版本](https://api.steampowered.com/IGCVersion_570/GetClientVersion/v1/) 与补丁列表 | 分别比较 `active_version` 与最新补丁号 | 补丁号相同也可能发生客户端更新 |
+| 英雄和物品列表 | 按 ID 和内部名排序，比较数量与 SHA-256 | 增删、改名、ID 变化。忽略翻译和列表顺序 |
+| 斧王的狂战士之吼、淘汰之刃，祸乱之源的蚀脑，闪烁匕首 | 比较[监测基线](../scripts/metadata/baseline.json)中的逐级数值，独立于版本号 | 跳吼落点、控制时间、斩杀阈值、队友跟进窗口 |
+
+[检查脚本](../scripts/metadata/check.py)按字段关联策略和场景。例如 `item_blink.blink_range` 发生变化，报告会列出旧值、新值，并推荐复测跳刀落点和双人时机。实际胜率或策略收益需要实验。**监测范围有限**，单独变化的其他英雄技能、引擎机制、未改变监测信号的 Steam 构建都可能漏报。索引摘要只能提示映射有变，需在本地对照完整配置定位具体条目。
+
+| 结果 | 自动处理 |
+| --- | --- |
+| 与基线一致 | 只写 Actions 摘要 |
+| 有差异且第二次读取一致 | [通知脚本](../scripts/metadata/notify.py)创建或更新一条机器人 Issue。相同报告不重复发送，手动关闭后相同内容不重开 |
+| 网络重试失败、必填字段缺失、两次结果不一致 | 任务失败，不修改 Issue 和基线 |
+
+Issue 正文由机器人维护。验证记录写在评论里。工作流没有代码写权限，不会改策略、部署游戏或自动提 PR。
+
+## Linux 验证后再提 PR
+
+1. **对齐版本。** 在新一批对局前，分别记录 Steam `appmanifest_570.acf` 的 `buildid`、`steam.inf` 的 `ClientVersion` 和官网补丁号。三者含义不同。即使官网检查没有变化，本机构建变化也要比较 VPK。保留原快照。
+2. **核对受影响的字段。** 从新构建提取配置，对照官网和局内读数。缺失值记为未知，避免按零值计算。官网先于服务器更新时，保留 Issue 等待版本一致。
+3. **复测。** 在[隔离对局](../scripts/linux/README.md)按影响选择 `--blink`、`--duo`、`--tactics` 等场景。没有对应场景的机制需补充实验。验证失败时保留差异与日志。
+4. **提交 PR。** 附上构建号、差异和验证记录，审查候选基线后更新仓库，用 `Closes #编号` 关联 Issue。仅新对局切换快照。历史对局保留原始数据、解析器版本、校验值与策略提交，按版本评估胜率。
+
+在仓库根目录执行以下命令。候选文件单独保存，避免请求失败时覆盖基线。
+
+```bash
+python3 -B scripts/metadata/test_check.py
+python3 -B scripts/metadata/check.py
+candidate=$(mktemp)
+python3 -B scripts/metadata/check.py --snapshot > "$candidate" &&
+  diff -u scripts/metadata/baseline.json "$candidate"
+```
+
+监测基线只记录受关注的官网字段。完整 VPK 快照归档和自动对战验证仍是后续工作。
+
+## 原始元数据 · 客户端配置
+
+从当前对战机的 `game/dota/pak01_dir.vpk` 索引读取 `scripts/npc/` 下的 Valve KeyValues 文件。实测 Steam 构建 `27523821`、客户端版本 `7045`，英雄目录中 130 个配置文件去掉 `base` 和 `target_dummy` 后，与官网 128 个英雄内部名逐一吻合。同期官网物品索引返回 566 条记录。
+
+| 文件 | 提取内容 |
+| --- | --- |
+| `npc_heroes.txt`、`heroes/npc_dota_hero_axe.txt` | 从英雄索引跟随 `#base` 引入的分英雄文件，读取基础属性、技能槽、天赋和英雄专属技能数值。 |
+| `npc_abilities.txt`、`npc_ability_ids.txt` | 补充通用技能定义和标识映射。英雄专属技能还需读取各英雄文件。 |
+| `items.txt`、`neutral_items.txt` | 物品内部名、价格、配方、主动效果和中立物品配置。 |
+| `npc_units.txt` | 小兵、野怪和建筑等单位的基础参数。当前血量和位置仍由局内观测提供。 |
+| `bot_roles.txt`、`bot_builds.txt` | 可选的默认位置和出装参考。团队分工、购买顺序由策略决定。 |
+
+## Valve 网站 Data Feed · JSON 查询
+
+以下六个 GET 请求已核对返回结构。它们是 Dota 2 官网使用的数据接口，适合局外同步与交叉检查。客户端升级时重新校验字段。网络不可用时对局继续使用已固定的本地快照。
+
+| 请求示例 | 返回路径 | 用途 |
+| --- | --- | --- |
+| [英雄列表](https://www.dota2.com/datafeed/herolist?language=schinese) | `result.data.heroes[]` | 查英雄 ID、内部名和中文名 |
+| [英雄详情 · 斧王](https://www.dota2.com/datafeed/herodata?language=schinese&hero_id=2) | `result.data.heroes[0].abilities[]` | 按技能名查 `cooldowns`、`mana_costs`、`special_values` |
+| [物品列表](https://www.dota2.com/datafeed/itemlist?language=schinese) | `result.data.itemabilities[]` | 查物品 ID 和内部名 |
+| [物品详情 · 跳刀](https://www.dota2.com/datafeed/itemdata?language=schinese&item_id=1) | `result.data.items[0].special_values[]` | 按参数名查距离等数值 |
+| [补丁列表](https://www.dota2.com/datafeed/patchnoteslist?language=english) | `patches[]` | 查补丁号与时间戳 |
+| [补丁详情 · 7.42a](https://www.dota2.com/datafeed/patchnotes?version=7.42a&language=schinese) | 顶层 `heroes`、`items`、`general_notes` 等 | 定位本次变更，决定哪些场景需要重新验证 |
+
+英雄与物品详情接口按 ID 查询当前数据。查询旧版补丁说明不会把详情接口切换到旧版。离线复现依赖保存的原始响应或固定提交的配置文件。
+
+## 示例 · 从技能配置到一次决策
+
+以下数值已在客户端 `7045` 的 VPK 和官网详情中交叉核对。核对时官网最新补丁为 `7.42a`。
+
+1. 在斧王详情里按 `name = axe_culling_blade` 找到淘汰之刃，再按 `name = damage` 读取 `special_values[].values_float`，基础伤害为 `[275, 375, 475]`。跳刀详情中的 `blink_range` 为 `1200`。
+2. 若大招为二级，静态表给出的基础伤害是 375。Lua 再上报当前可读取的技能参数、目标生命、可见性和保护状态。Rust 结合预计命中时间估算能否击杀，未知值要保留为未知。
+3. Rust 给出目标和意图，Lua 执行前重新检查。目标进入战争迷雾时取消需要可见单位的施法。回执记录取消原因，供赛后 Agent 区分策略判断失误和执行条件变化。
+
+**对齐规则**　静态表使用内部名，例如 `npc_dota_hero_axe`、`axe_culling_blade` 和 `item_blink`。[通信示例](02-architecture.md#protocol)中的 `axe` 是简写。英雄类型 ID、玩家 ID 与局内单位 ID 分开保存，示例中的 `target = 17` 由 Lua 在本局内映射回有效单位，不能用英雄类型 ID 替代。每次导入记录补丁号、客户端构建号、来源提交或原始响应校验值，以及解析器版本。局内可读的实际数值优先用于执行，差异写入日志供排查。
+
+## 第三方参考
+
+- [SteamTracking](https://github.com/SteamTracking/GameTracking-Dota2/tree/master/game/dota/pak01_dir/scripts/npc) 用于研究历史版本差异，保留[旧草稿参考的配置提交](https://github.com/SteamTracking/GameTracking-Dota2/commit/a6846078c37ce3f64bb79f5d2e8cae51a21718f1)便于追溯。
+- [Dotabuff d2vpkr](https://github.com/dotabuff/d2vpkr) 用于研究文件提取和目录组织。
+- [OpenDota](https://github.com/odota/core) 可参考比赛数据组织方式。[OpenHyperAI](https://github.com/forest0xia/dota2bot-OpenHyperAI) 可参考脚本如何使用技能和物品数据。
+
+以上项目均不参与监测、生成基线或判定配置是否正确。官方来源不可用时保留上次验证结果。

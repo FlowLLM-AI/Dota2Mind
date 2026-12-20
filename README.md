@@ -6,7 +6,7 @@ Dota2Mind aims to coordinate five heroes in a local Dota 2 lobby. Lua handles im
 
 **Status · Environment validation.** The [Linux runner](scripts/linux/README.md) plays headless OpenHyperAI 5v5 matches, records winners, swaps lineups and checks parallel throughput. In a separate [Axe test](docs/01-bot-api.md#decision), Rust decides whether to initiate or retreat. A [ten-hero experiment](docs/02-architecture.md#bridge) verifies shared team plans without issuing orders. A [two-hero test](docs/02-architecture.md#duo) verifies that Bane follows Axe’s taunt and cancels on retreat or loss of vision. A [timing experiment](docs/02-architecture.md#tactics) uses Brain Sap’s cooldown to choose whether Axe jumps now, waits or retreats.
 
-[中文设计文档](docs/design.md) · [01 · Bot API](docs/01-bot-api.md) · [02 · 框架与决策](docs/02-architecture.md) · [04 · 对战环境](docs/04-simulation.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
+[中文设计文档](docs/design.md) · [01 · Bot API](docs/01-bot-api.md) · [02 · 框架与决策](docs/02-architecture.md) · [03 · 元数据与更新](docs/03-metadata.md) · [04 · 对战环境](docs/04-simulation.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
 
 ## How a decision works
 

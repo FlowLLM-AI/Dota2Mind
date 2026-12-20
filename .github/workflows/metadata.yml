@@ -1,0 +1,34 @@
+name: Dota 2 metadata
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: dota2-metadata
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test comparison and issue handling
+        run: python3 -B scripts/metadata/test_check.py
+      - name: Compare Valve data with reviewed baseline
+        run: python3 -B scripts/metadata/check.py --report "$RUNNER_TEMP/metadata-diff.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Notify on changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if test -s "$RUNNER_TEMP/metadata-diff.md"; then
+            python3 -B scripts/metadata/notify.py "$RUNNER_TEMP/metadata-diff.md"
+          fi
