@@ -332,3 +332,41 @@ growth.equip(bot)
 growth.equip(bot)
 assert(swaps==1 and slots[0]=="item_basher" and slots[8]=="item_quelling_blade")
 print("Talent tiers and safe backpack promotion checks passed.")
+
+local route=dofile("bots/axe/axe_route.lua")
+local start,home,foe=Vector(0,0,0),Vector(2000,0,0),Vector(350,0,0)
+IsLocationPassable=yes
+local dest,angle,gain=route.choose(start,home,{foe},{},0)
+assert(dest.x>0 and dest.y~=0 and angle~=0 and gain>=80)
+assert(route.choose(start,home,{Vector(-200,0,0)},{},1)==home)
+assert(route.choose(start,home,{}, {},1)==home)
+assert(route.choose(start,foe,{foe},{},1)==foe)
+IsLocationPassable=no
+assert(route.choose(start,home,{foe},{},1)==home)
+IsLocationPassable=yes
+GetUnitToLocationDistance=zero
+assert(route.choose(start,home,{foe},{unit()},1)==home)
+bot.GetLocation=function() return start end
+bot.GetNearbyHeroes=function() return {enemy} end
+enemy.GetLocation=function() return foe end
+bot.GetNearbyTowers=empty
+local lines={}
+local function log(line) lines[#lines+1]=line end
+for _,mode in ipairs({"shadow","live"}) do
+    route.reset()
+    route.issue(bot,home,mode,1,"test 1 1","back",log)
+    assert((moves[#moves]==home)==(mode=="shadow"))
+    route.sample(bot,1.2,log)
+    assert(lines[#lines]:match("^MIND_ROUTE "))
+    route.sample(bot,1.4,log)
+    assert(lines[#lines]:match("^MIND_STEP "))
+end
+assert(#lines==4)
+enemy.CanBeSeen=no
+enemy.GetLocation=function() error("hidden enemy") end
+route.issue(bot,home,"live",2,"test 1 2","heal",log)
+assert(moves[#moves]==home)
+route.reset()
+route.sample(bot,3,log)
+assert(#lines==5)
+print("Retreat path, tower, visibility, shadow and displacement checks passed.")

@@ -1,0 +1,239 @@
+"""Run or re-audit a bounded, serial Axe route screen. Nothing promotes automatically."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+from probe import axe_report, axe_routes, match  # noqa: E402
+from probe.axe_report import require  # noqa: E402
+
+BASE = ["--axe", "--full", "--growth", "--guard", "--timescale", "32"]
+RULES = "axe-route-v1"
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sources():
+    paths = [
+        HERE / "smoke.sh",
+        HERE / "axe_pipeline.py",
+        HERE.parent / "metadata/axe_shop.py",
+        HERE.parent / "metadata/snapshot.py",
+    ]
+    for folder in (
+        ROOT / "bots/axe",
+        ROOT / "crates/axe/src",
+        ROOT / "crates/combat/src",
+        HERE / "probe",
+    ):
+        paths.extend(
+            f
+            for f in folder.rglob("*")
+            if f.suffix in (".lua", ".py", ".sh", ".rs", ".awk")
+        )
+    paths.extend(HERE.glob("test_axe*.py"))
+    return {str(p.relative_to(ROOT)): digest(p) for p in sorted(paths)}
+
+
+def compile_tool(base, tmp, test=False):
+    bundled = base / "runtime/rust/bin/rustc"
+    compiler = os.getenv("RUSTC") or (bundled if bundled.exists() else "rustc")
+    out = tmp / ("test" if test else "replay")
+    subprocess.run(
+        [
+            compiler,
+            "--edition=2021",
+            "--test" if test else "-O",
+            "crates/axe/src/main.rs",
+            "-o",
+            out,
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    return out
+
+
+def preflight(base, tmp, history):
+    subprocess.run(["bash", "-n", HERE / "smoke.sh"], check=True)
+    subprocess.run(["lua", HERE / "probe/test-axe.lua"], cwd=ROOT, check=True)
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            HERE,
+            "-p",
+            "test_axe*.py",
+        ],
+        check=True,
+    )
+    subprocess.run([compile_tool(base, tmp, True), "--test-threads", "1"], check=True)
+    tool = compile_tool(base, tmp)
+    old = axe_report.report(tool, history, compare=True)
+    require(not old["warnings"] and not old["dropped"], "unhealthy history")
+    return tool, dict(
+        run=history.name,
+        build=old["game"]["build"],
+        observations=old["observations"],
+        guard=old["guard_comparison"],
+        score=old["score"],
+    )
+
+
+def launch(base, batch, index, mode):
+    log = batch / f"{index:02d}-{mode}.log"
+    with log.open("x") as out:
+        subprocess.run(
+            ["bash", HERE / "smoke.sh", *BASE, "--route", mode],
+            cwd=ROOT,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            check=True,
+        )
+    (run,) = [Path(s[4:]) for s in log.read_text().splitlines() if s.startswith("run=")]
+    require(
+        run.parent == base / "runs" and run.name.startswith("full-"),
+        "unexpected run directory",
+    )
+    return run
+
+
+def inspect(tool, folder, mode):
+    data = axe_report.report(tool, folder)
+    saved = json.loads((folder / "axe.json").read_text())
+    for obj in (data, saved):
+        obj.pop("replay_sha256", None)
+    require(data == saved, "saved audit differs from raw evidence")
+    row = axe_routes.summarize(folder, data, mode)
+    row["stdout_sha256"] = digest(folder / "stdout.log")
+    row["service_sha256"] = digest(folder / "axe.log")
+    return row
+
+
+def run(base, history, pairs):
+    batches = base / "axe-batches"
+    batches.mkdir(exist_ok=True)
+    batch = Path(tempfile.mkdtemp(prefix="route-", dir=batches))
+    print("batch=" + str(batch), flush=True)
+    plan = dict(
+        schema=RULES,
+        source=sources(),
+        pairs=pairs,
+        arms=axe_routes.schedule(pairs),
+        args=BASE,
+        history=history.name,
+        limits=dict(cpu=8, concurrency=1),
+    )
+    match.save(batch / "plan.json", plan)
+    state = dict(status="preflight", matches=[])
+    progress = batch / "progress.json"
+    match.save(progress, state)
+    try:
+        with tempfile.TemporaryDirectory(dir=batch) as tmp:
+            tool, prior = preflight(base, Path(tmp), history)
+            match.save(batch / "history.json", prior)
+            for i, mode in enumerate(plan["arms"], 1):
+                require(sources() == plan["source"], "sources changed during batch")
+                state.update(status="running", attempt=i, mode=mode)
+                match.save(progress, state)
+                print(f"attempt={i} mode={mode}", flush=True)
+                folder = launch(base, batch, i, mode)
+                row = inspect(tool, folder, mode)
+                require(
+                    row["scale"] == 32 and row["build"] == prior["build"],
+                    "changed game configuration",
+                )
+                state["matches"].append(row)
+                match.save(progress, state)
+                require(sources() == plan["source"], "sources changed during match")
+                print(
+                    f"run={folder.name} score={row['score']} routes={row['routes']['proposals']}",
+                    flush=True,
+                )
+                if i % 2 == 0:
+                    axe_routes.compare(state["matches"], i // 2)
+            result = axe_routes.compare(state["matches"], pairs)
+            result["plan_sha256"] = digest(batch / "plan.json")
+            result["history_sha256"] = digest(batch / "history.json")
+            match.save(batch / "report.json", result)
+            state["status"] = "complete"
+            match.save(progress, state)
+            return result
+    except (Exception, KeyboardInterrupt) as exc:
+        state.update(status="failed", error=str(exc))
+        match.save(progress, state)
+        raise
+
+
+def audit(base, batch):
+    plan = json.loads((batch / "plan.json").read_text())
+    saved = json.loads((batch / "report.json").read_text())
+    require(
+        plan["schema"] == RULES
+        and plan["args"] == BASE
+        and plan["source"] == sources()
+        and plan["arms"] == axe_routes.schedule(plan["pairs"]),
+        "pipeline version or plan changed",
+    )
+    require(len(saved["matches"]) == len(plan["arms"]), "incomplete batch")
+    rows = []
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        tool = compile_tool(base, Path(tmp))
+        for mode, row in zip(plan["arms"], saved["matches"]):
+            name = row["run"]
+            require(Path(name).name == name and name.startswith("full-"), "bad run id")
+            rows.append(inspect(tool, base / "runs" / name, mode))
+    result = axe_routes.compare(rows, plan["pairs"])
+    result["plan_sha256"] = digest(batch / "plan.json")
+    result["history_sha256"] = digest(batch / "history.json")
+    require(result == saved, "batch evidence changed")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for op in ("check", "run"):
+        p = sub.add_parser(op)
+        p.add_argument("--history", type=Path, required=True)
+        if op == "run":
+            p.add_argument("--pairs", type=int, default=1)
+    sub.add_parser("audit").add_argument("batch", type=Path)
+    args = parser.parse_args()
+    os.umask(0o077)
+    base = Path(
+        os.environ.get("DOTA2_HOME", Path.home() / ".local/share/dota2mind")
+    ).resolve()
+    os.environ["DOTA2_HOME"] = str(base)
+    with (base / "axe-pipeline.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action == "audit":
+            result = audit(base, args.batch.resolve())
+        elif args.action == "check":
+            with tempfile.TemporaryDirectory(dir=base) as tmp:
+                _, prior = preflight(base, Path(tmp), args.history.resolve())
+                print("preflight ok", prior["run"], prior["observations"])
+                return
+        else:
+            require(args.pairs > 0, "pairs must be positive")
+            result = run(base, args.history.resolve(), args.pairs)
+        print(json.dumps({k: v for k, v in result.items() if k != "matches"}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

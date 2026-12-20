@@ -9,6 +9,7 @@ local pending, casting
 local clearAfter = -1000
 local options = require(GetScriptDirectory() .. "/axe_options")
 local waveMode = options.wave
+local route = options.route and require(GetScriptDirectory() .. "/axe_route")
 local growth = require(GetScriptDirectory() .. "/axe_growth")
 local safeAfter = -1000
 local skills = {"axe_culling_blade", "axe_counter_helix", "axe_berserkers_call", "axe_battle_hunger"}
@@ -202,13 +203,13 @@ local function move(b,name,t,wave)
     if name=="wave" then pos=wave
     elseif name=="group" then pos=sense.rally(b,home)
     elseif name=="lane" then pos=GetLaneFrontLocation(TEAM_RADIANT,lane,-160)
-    elseif name=="back" then
-        -- A front measured from our furthest creep may lie beyond the tower.
-        -- Move toward our fountain instead of walking further into range.
-        pos=home
     end
     if not pos then return "missing" end
-    b:Action_MoveToLocation(pos)
+    if route and (name=="back" or name=="heal") then
+        route.issue(b,home,options.route,t,run.." "..life.." "..seq,name,bridge.log)
+    else
+        b:Action_MoveToLocation(pos)
+    end
     busy=t+0.32
     return "sent"
 end
@@ -312,12 +313,14 @@ function Think()
         alive,life,recovering=true,life+1,false
         clearAfter,busy,nextRequest=t,t,t
         sense.reset()
+        if route then route.reset() end
         safeAfter=t+4
         bridge.log("AXE_LIFE "..life.." "..seq)
     end
     if t<nextThink then return end
     nextThink=t+0.06
     bridge.tick()
+    if route then route.sample(b,t,bridge.log) end
     if t>=statusAt then
         statusAt=t+15
         local gear={}

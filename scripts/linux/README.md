@@ -580,7 +580,15 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 
 ### 单英雄斧王实战
 
-按前文设置 `DOTA2_HOME`，准备好游戏、OpenHyperAI、Rust 编译器和 Python 3.10+。以下命令会启动一场本地 5v5。天辉 2 号交给 Dota2Mind，其余九人使用固定的 OpenHyperAI 副本。同一局不能再选 `--aggressive`、`--shadow`、`--regression` 或其他阵容。
+要重复比较一次改动，使用[斧王打磨流程](../../docs/experiments/axe-pipeline.md)。在仓库根目录指定 `history_run` 为一场已完成且复盘健康的斧王对局目录。以下命令在回归通过后**实际启动两场完整局**。
+
+```bash
+python3 -IB scripts/linux/axe_pipeline.py run --history "${history_run:?请设置历史局目录}" --pairs 1
+```
+
+如需单独诊断，可给 `--axe --full` 添加 `--route shadow` 记录路线建议，或 `--route live` 允许执行绕行。省略该选项仍使用原有回泉方向。此处的 `shadow` 仅指斧王的移动路线，与独立的 `--shadow` 旁观阵容分开。
+
+按前文设置 `DOTA2_HOME`，准备好游戏、OpenHyperAI、Rust 编译器和 Python 3.10+。以下命令会启动一场本地 5v5。天辉玩家编号 2 的斧王交给 Dota2Mind，其余九人使用固定的 OpenHyperAI 副本。同一局不能再选 `--aggressive`、`--shadow`、`--regression` 或其他阵容。
 
 ```bash
 bash scripts/linux/smoke.sh --axe --full --timescale 32
@@ -673,7 +681,7 @@ lua scripts/linux/probe/test-axe.lua
 bash scripts/linux/smoke.sh --shadow --full --timescale 32
 ```
 
-每次启动一局，使用标准 OpenHyperAI 和固定阵容。天辉的 1、2 号位分别为祸乱之源、斧王，夜魇 ID 为 5–9。这里的编号是玩家 ID。`--shadow` 需要 `--full`，不能和 `--aggressive`、`--regression` 或 `--swapped` 合用。游戏数据、镜像和元数据要求同上。仅在运行副本里安装观察代码。
+每次启动一局，使用标准 OpenHyperAI 和固定阵容。天辉玩家编号 1、2 分别为祸乱之源、斧王，夜魇 ID 为 5–9。这里的编号是玩家 ID。`--shadow` 需要 `--full`，不能和 `--aggressive`、`--regression` 或 `--swapped` 合用。游戏数据、镜像和元数据要求同上。仅在运行副本里安装观察代码。
 
 原来的回显服务仍监听容器内的 `127.0.0.1:4101`。独立的 Rust 服务在 `4102` 接收可见观测。游戏无需等待它返回。服务器侧的伤害和死亡事件只写入日志。`result.json` 保存完赛和胜方，`shadow.json` 保存预测复核，先分别检查 `probe_ok` 和 `warnings`。`teammate_only_warnings` 单列对非队友调用受限接口的次数。旁观报告失败时已取得的比赛结果仍然保留。具体口径和实测见[完整局复盘](../../docs/experiments/shadow.md)。
 
