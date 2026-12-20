@@ -49,6 +49,8 @@ class DamageTests(unittest.TestCase):
             ("MIND_HIT 3 ", 6, "1.0"),  # incorrect damage
             ("MIND_HIT 4 ", 7, "0"),  # incorrect health
             ("MIND_DMG 5 ", 11, "0"),  # missed Kaya
+            ("MIND_REGEN 9 ", 2, "2.8"),
+            ("MIND_REGEN 10 ", 3, "200"),  # cap below the intended starting HP
             ("MIND_HIT 6 ", 6, "NaN"),
             ("MIND_DAMAGE_EVENT 7 ", 4, "300"),
             ("MIND_RESULT 8 ", 5, "0"),

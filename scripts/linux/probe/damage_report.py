@@ -71,6 +71,7 @@ def check(binary, table, lines, grave_final):
     predictions = output.decode().splitlines()
     require(len(predictions) == len(CASES), "wrong number of estimates")
     results = []
+    boundary_stats = set()
     for i, prediction in zip(CASES, predictions):
         t, actor, level, hp, armor, mr, amp, pipe, grave, kaya, _, _, _ = numbers(only(data, (i, "DMG")))
         received, kind, *values = only(data, (i, "PRED"))
@@ -149,9 +150,11 @@ def check(binary, table, lines, grave_final):
             raw, kill, remaining = values
             stamp, name, amount, health = only(data, (i, "DAMAGE_EVENT"))
             regen, max_hp = numbers(only(data, (i, "REGEN")))
+            boundary_stats.add((regen, max_hp))
             require(
-                regen >= 0
-                and max_hp >= 300
+                len(boundary_stats) == 1
+                and (regen, max_hp) in ((3.05, 760), (0, 450))
+                and (regen != 0 or after == remaining)
                 and name == "axe_culling_blade"
                 and when < float(stamp) < end
                 and raw == float(amount) == 275

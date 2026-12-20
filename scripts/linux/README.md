@@ -282,6 +282,51 @@ bash scripts/linux/smoke.sh --damage --grave --timescale 8
 )
 ```
 
+<a id="combo"></a>
+
+### 两次施法与保护到期
+
+在仓库根目录执行。保留 `crates/combat`、`scripts/linux` 和 `scripts/metadata` 的相对位置。计算库无外部依赖，启动器仍用 `rustc`。以下第一段只运行纯计算测试，无需游戏。
+
+```bash
+(
+  set -e
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  "$compiler" --edition=2021 --test crates/combat/src/lib.rs -o "$tmp/unit"
+  "$tmp/unit"
+)
+```
+
+以下每条命令启动一场真实隔离局。`sap-first` 先蚀脑，`blade-first` 先斩杀，`expire` 先斩杀且薄葬在两击之间失效。换成 `--timescale 16` 可复测另一档。
+
+```bash
+bash scripts/linux/smoke.sh --combo sap-first --timescale 8
+bash scripts/linux/smoke.sh --combo blade-first --timescale 8
+bash scripts/linux/smoke.sh --combo expire --timescale 8
+```
+
+查看每局 `summary.txt` 的 JSON。`before_second` 和 `predicted_final` 分别为第二击前、命中后的预测生命区间。`impacts` 记录实际施法、扣血和保护，`later_hp` 记录稍后的生命。`latency_ms` 是整次请求往返。`post_death_rejection` 保留死亡后的已知拒单。实验范围和实测编号见[07](../../docs/07-combat-engine.md)。
+
+保留完整运行目录。将 `run` 指向实际目录后，以下命令用当前源码复查和测试反例。
+
+```bash
+(
+  set -e
+  : "${run:?请设置运行目录}"
+  p=scripts/linux/probe
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/combo_report.py" "$tmp/trial" "$run"
+  TACTICS_BIN="$tmp/trial" COMBO_RUN="$run" python3 -B "$p/test_combo.py"
+)
+```
+
 <a id="tactics"></a>
 
 ### 先手评分与回放

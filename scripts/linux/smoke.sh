@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--dynamic|--damage [--grave]|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -19,6 +19,11 @@ experiment=standard
 while (( $# )); do
     case "$1" in
         --grave) grave=true ;;
+        --combo)
+            [[ $lineup == normal && ${2:-} =~ ^(sap-first|blade-first|expire)$ ]] || usage
+            lineup=combo
+            combo=$2
+            shift ;;
         --exit-after-call) release=true ;;
         --adaptive)
             [[ $lineup == normal && ${2:-} =~ ^v[23]$ ]] || usage
@@ -62,10 +67,13 @@ if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
 isolated=no
 if [[ $lineup == team ]]; then scale=${scale:-2}; fi
-if [[ $lineup == dynamic || $lineup == damage ]]; then scale=${scale:-8}; fi
+observe=no
+case $lineup in
+    dynamic|damage|combo) observe=yes; scale=${scale:-8} ;;
+esac
 if [[ $lineup == duo || $lineup == tactics ]]; then scale=${scale:-4}; fi
 scale=${scale:-32}
-if [[ $lineup == native || $lineup == dynamic || $lineup == damage || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
+if [[ $lineup == native || $observe == yes || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
     isolated=yes
     if [[ $mode == full || $profile == aggressive ]]; then usage; fi
 fi
@@ -115,12 +123,17 @@ if [[ $isolated == yes ]]; then
         printf 'local D2MMotion = %s\n' "$motion" >> "$d/vscripts/game/gameinit.lua"
         printf 'local D2MAdaptive = %s\n' "$adaptive" >> "$d/vscripts/game/gameinit.lua"
         cat "$here/probe/blink_setup.lua" "$here/probe/$setup.lua" >> "$d/vscripts/game/gameinit.lua"
-    elif [[ $lineup == dynamic || $lineup == damage ]]; then
+    elif [[ $observe == yes ]]; then
         printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/run_id.lua"
         cp "$here/probe/$lineup.lua" "$d/vscripts/bots/bot_generic.lua"
         printf '\n' >> "$d/vscripts/game/gameinit.lua"
-        if [[ $lineup == damage ]]; then
+        if [[ $lineup == damage || $lineup == combo ]]; then
             echo 'function BuybackUsageThink() end' > "$d/vscripts/bots/ability_item_usage_generic.lua"
+        fi
+        if [[ $lineup == combo ]]; then
+            echo "$combo" > "$d/combo-case"
+            printf 'local D2MCombo = "%s"\n' "$combo" >> "$d/vscripts/game/gameinit.lua"
+        elif [[ $lineup == damage ]]; then
             echo "$grave" > "$d/grave"
             echo "local D2MGrave = $grave" >> "$d/vscripts/game/gameinit.lua"
         fi
@@ -155,11 +168,11 @@ echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
-elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == dynamic || $lineup == damage || $lineup == team ]]; then
+elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $observe == yes || $lineup == team ]]; then
     src=$lineup
-    if [[ $lineup == tactics || $lineup == dynamic || $lineup == damage ]]; then src=duo; fi
+    if [[ $lineup == tactics || $observe == yes ]]; then src=duo; fi
     "$compiler" --edition=2021 -O "$here/probe/$src.rs" -o "$d/$lineup"
-    if [[ $lineup == tactics || $lineup == dynamic || $lineup == damage ]]; then
+    if [[ $lineup == tactics || $observe == yes ]]; then
         if [[ $(<"$d/build-id") != "$("$d/$lineup" --build)" ]]; then
             echo "Recalibrate for this Dota build." >&2
             exit 1
@@ -186,14 +199,14 @@ fi
     --cpus 4 --memory=6g --pids-limit 512 --ulimit core=0 --cap-drop ALL --security-opt=no-new-privileges \
     -v "$base/game/game:/dota/game:ro" -v "$d:/case" -v "$d/vscripts:/dota/game/dota/scripts/vscripts:ro" \
     -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" -e "MODE=$mode" -e "PROFILE=$profile" \
-    -e "EXPERIMENT=$experiment" -e "ARM=$arm" -e "ISOLATED=$isolated" -e "MATCH_ID=${d##*/}" \
+    -e "EXPERIMENT=$experiment" -e "OBSERVE=$observe" -e "ARM=$arm" -e "ISOLATED=$isolated" -e "MATCH_ID=${d##*/}" \
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
         if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
-            if [[ $LINEUP == duo || $LINEUP == tactics || $LINEUP == dynamic || $LINEUP == damage ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
-            if [[ $LINEUP == dynamic || $LINEUP == damage ]]; then
+            if [[ $LINEUP == duo || $LINEUP == tactics || $OBSERVE == yes ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
+            if [[ $OBSERVE == yes ]]; then
                 "/case/$LINEUP" "$MATCH_ID" "--$LINEUP-live" >"/case/$LINEUP.log" 2>&1 &
             elif [[ $LINEUP == tactics ]]; then
                 /case/tactics "$MATCH_ID" --tactics "$(cat /case/build-id)" "$ARM" "$EXPERIMENT" >/case/tactics.log 2>&1 &
@@ -259,7 +272,7 @@ if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"
 fi
 if [[ $isolated == yes ]]; then
-    if [[ $lineup == damage || $lineup == dynamic ]]; then
+    if [[ $observe == yes ]]; then
         python3 -IB "$here/probe/${lineup}_report.py" "$d/$lineup" "$d" | tee "$d/summary.txt"
     elif [[ $experiment == adaptive ]]; then
         python3 -IB "$here/probe/motion.py" --adaptive check "$d/tactics" "$d" | tee "$d/summary.txt"

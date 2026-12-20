@@ -38,6 +38,14 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MDamage then
             wolf:RemoveModifierByName("modifier_dazzle_shallow_grave")
             wolf:RemoveModifierByName("modifier_item_pipe_barrier")
             blade:EndCooldown()
+            -- Regeneration can cross an integer boundary between the last think and impact.
+            if i==8 then
+                wolf:SetBaseHealthRegen(0)
+                wolf:SetBaseStrength(0)
+                -- Keep enough HP for both thresholds without restoring strength-based regen.
+                assert(wolf:AddItemByName("item_vitality_booster"))
+                wolf:CalculateStatBonus(true)
+            end
             wolf:SetPhysicalArmorBaseValue(i==2 and 12 or i==3 and -12 or 0)
             wolf:SetBaseMagicalResistanceValue(i==4 and 50 or 25)
             if i==5 then kaya=assert(bane:AddItemByName("item_kaya")) end
@@ -82,6 +90,7 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MDamage then
                 elseif round==7 then
                     pulse(DAMAGE_TYPE_PURE,300)
                 else
+                    assert(wolf:GetHealthRegen()==0 and wolf:GetMaxHealth()>=300)
                     print(string.format("MIND_REGEN %d %.5f %d",round,wolf:GetHealthRegen(),wolf:GetMaxHealth()))
                     axe:CastAbilityOnTarget(wolf,blade,2)
                 end
