@@ -146,6 +146,6 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 - `probe_ok` 单列脚本和通信健康状况。游戏可能自然结束，同时存在 Lua 异常。完整局命令的退出状态表示是否成功取得有效赛果，评测策略时还需检查 `probe_ok`、`summary.txt` 和拒单原因。原始日志保留在 `stdout.log`，开局前失败则查看启动终端或该局的调度日志。
 - 每个批次输出到 `runs/series-*/`。串行完成后写入 `series.json`，并行结束后更新。核对 `serial` 和 `parallel` 的 `matches`、`all_probes_ok`、`wall_seconds`、`overlap_seconds` 和 `completed_per_hour`。吞吐按每阶段从首个引擎启动到最后一个退出的时间折算。所有并发实例的运行区间必须存在共同交集。用 `game_seconds_per_second` 比较每秒推进的总游戏时间，减少长短局对完赛数比较的影响。
 
-在本地运行 `python3 -B scripts/linux/test_series.py` 即可验证胜负采集、阵容校验和并发前置检查，无需安装 Dota 2。
+在本地运行 `python3 -B scripts/linux/test_series.py` 即可验证胜负采集、阵容校验和并发前置检查，无需安装 Dota 2。要复测已生成的主动推进副本，设置 `run` 为对应的运行目录，执行 `lua5.2 scripts/linux/probe/test-stage.lua "$run/vscripts/bots"`。此测试直接加载本次生成的函数片段，请使用自己运行生成的副本。
 
 [设计文档](../../docs/design.md) · [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) · [Dota 2 Linux 容器参考](https://github.com/Passerby/dota2-env/blob/ef92a74357bf88fe88128cdb0186f9f5291da172/docs/DOCKER.md)

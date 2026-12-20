@@ -122,3 +122,10 @@ done
 [打钱逻辑](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_farm_generic.lua#L580-L607)在已有目标营地时检查是否值得改道。如果新营地近了 200 个距离单位以上，就调用 `J.Site.IsCampDangerous(bot, nearest)`。[营地模块](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_site.lua#L439-L455)只负责选出最近的候选营地。快照 `cb814c6` 内搜索 `IsCampDangerous` 只找到这一处调用，缺少函数定义。
 
 在[运行副本](../scripts/linux/probe/stage.lua)里先检查函数是否存在。缺少风险判断时继续前往当前营地，仍允许初选营地和目标失效后的重选。可能因此多走一段路。这个处理不能替代完整的野区安全评估。诊断局单独保留，正式换边的两局使用相同的修正版本。
+
+## 第二场诊断局的两处运行时错误
+
+- [中立物品决策](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L6136-L6166)在使用 `item_metamorphic_mandible` 前遍历了本函数未定义的 `nEnemyHeroes`。运行副本插入吃树检查后，日志行号从 6143 变为 6147。改为使用[同一次物品回调刷新的附近敌人列表](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L964-L990)。如果取不到列表，就跳过这件物品，避免把未知风险当成零伤害。
+- [距离计算的错误处理](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_global_overrides.lua#L86-L101)在目标无效时试图打印调用栈。游戏沙箱没有 `debug`，导致回调在返回上游约定的距离 1000 之前中断。对五处实际调用增加存在性检查。缺少调试库时保留原有返回值，逐次记录 `MIND_FALLBACK`，汇总到 `fallback_calls`。这并未消除无效目标的来源，回退次数仍需跟踪。
+
+对生成的 Lua 副本做了 18 项断言，覆盖有无调试库、距离参数、敌方伤害、空列表、野区风险缺失与主动推进门槛。真实对局中的触发次数另见[完整对战记录](linux-validation.md)。

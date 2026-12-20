@@ -36,6 +36,12 @@ patch("ability_item_usage_generic.lua", function(text)
         "local sAbilityName = hAbility:GetName%(%)%s+if hAbility ~= nil then",
         "if hAbility ~= nil then\n\t\t\t\t\t\t\tlocal sAbilityName = hAbility:GetName()")
     assert(count == 2, "Expected both Kez branches")
+    -- Mandible's damage estimate references a name local to another item.
+    -- Reuse this callback's current list. Unknown risk must not imply zero damage.
+    changed = replace(changed, "local enemyDamage = 0\n\t\t\tfor _, enemyHero in pairs(nEnemyHeroes) do",
+        [[if not hNearbyEnemyHeroList then return BOT_ACTION_DESIRE_NONE end
+            local enemyDamage = 0
+            for _, enemyHero in pairs(hNearbyEnemyHeroList) do]])
     changed = replace(changed, "bot:Action_UseAbilityOnTree( hItem, hItemTarget )", [[if hItem:GetName() == 'item_tango' or hItem:GetName() == 'item_tango_single' then
             J.TryTango(bot, hItem, hItemTarget)
         else
@@ -44,6 +50,18 @@ patch("ability_item_usage_generic.lua", function(text)
     -- Keep Valve's per-bot callback scope. Never dofile the whole entry point.
     local prefix = assert(changed:match("^(.*\n)return X%s*$"), "Missing generic return")
     return prefix .. "do\n" .. read("/probe/observe.lua") .. "\nend\nreturn X\n"
+end)
+
+-- The sandbox may omit debug. Let the original error handlers return their
+-- fallback values, but retain evidence of every call for diagnosis.
+patch("FunLib/aba_global_overrides.lua", function(text)
+    local changed, count = text:gsub('\n(\t+)print%("Stack Trace:", debug%.traceback%(%)%)',
+        function(indent)
+            return '\n' .. indent .. 'if debug and debug.traceback then print("Stack Trace:", debug.traceback())'
+                .. ' else orig_print("MIND_FALLBACK traceback_unavailable") end'
+        end)
+    assert(count == 5, "Unexpected number of traceback sites")
+    return changed
 end)
 
 patch("BotLib/hero_antimage.lua", function(text)

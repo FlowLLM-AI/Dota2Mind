@@ -39,10 +39,12 @@ def hashes(root):
 def inspect_log(lines, lineup, exit_code):
     started = ended = False
     picked, heroes, evidence, faults = {}, {}, [], set()
-    rally = pushing = 0
+    rally = pushing = fallbacks = 0
     rejected, requests, samples, delays = Counter(), set(), [], []
     for line in lines:
         line = line.rstrip()
+        if line.startswith("MIND_FALLBACK "):
+            fallbacks += 1
         if line == STATE + "GAME_IN_PROGRESS'":
             if started or ended:
                 faults.add("multiple_games")
@@ -148,7 +150,7 @@ def inspect_log(lines, lineup, exit_code):
     return dict(completed=not faults, problems=sorted(faults), lineup=lineup, evidence=evidence,
                 winner=SIDES.get(winner), winning_roster=group, heroes=[heroes.get(i) for i in range(10)],
                 game_seconds=(signout or evidence)[-1]["seconds"] if winner else None, speed=speed,
-                rally_samples=rally, pushing_samples=pushing,
+                rally_samples=rally, pushing_samples=pushing, fallback_calls=fallbacks,
                 requests=len(requests), replies=len(delays), rejected=dict(rejected),
                 p95_ms=sorted(delays)[math.ceil(.95 * len(delays))-1] if delays else None)
 

@@ -6,6 +6,7 @@ BEGIN {
 /Script Runtime Error|Script Compile Error|MIND_ERROR|FATAL ERROR|[Ee]rror loading script/ { errors++ }
 /currently running bot or its minions/ { ownership++ }
 /called on an entity.*cannot be seen/ { visibility++ }
+/^MIND_FALLBACK / { fallback++ }
 /tried to execute invalid order/ {
     rejected++
     reason = $0
@@ -49,6 +50,7 @@ END {
     printf "In-game echoes: Radiant %d/5, Dire %d/5, replies %d/%d, invalid %d, wrong lineup %d.\n", team[2],team[3],replies,requests,bad,wrong
     printf "Script/probe/fatal errors %d, cross-unit warnings %d, visibility warnings %d.\n",errors,ownership,visibility
     printf "Rejected orders (diagnostic only): %d.\n", rejected
+    if (fallback) printf "Upstream fallback calls without traceback: %d.\n", fallback
     for (reason in reasons) printf "  %d x %s\n", reasons[reason], reason
     if (realSeconds > 0)
         printf "Observed speed: %.2fx (%.2f game seconds / %.2f real seconds).\n", gameSeconds/realSeconds, gameSeconds, realSeconds
