@@ -1,11 +1,14 @@
 -- Only installed in the isolated fixed Radiant slot 2 match.
 local run = require(GetScriptDirectory() .. "/axe_run")
 local bridge = require(GetScriptDirectory() .. "/axe_heartbeat")
+local sense = require(GetScriptDirectory() .. "/axe_sense")
 local home = Vector(-7100, -6600, 0)
 local life, seq, alive, recovering = 0, 0, false, false
 local nextThink, nextShop, nextDelivery, nextRequest, busy = -1000,-1000,-1000,-1000,-1000
 local pending, casting
 local clearAfter = -1000
+local waveMode = require(GetScriptDirectory() .. "/axe_wave").enabled
+local safeAfter = -1000
 local skills = {"axe_culling_blade", "axe_counter_helix", "axe_berserkers_call", "axe_battle_hunger"}
 local items = require(GetScriptDirectory() .. "/axe_items")
 local buy, statusAt = 1, -1000
@@ -78,46 +81,79 @@ local function towerRisk(b,towers,t)
 end
 
 local function observe(b,t)
-    local hp = math.floor(100*b:GetHealth()/b:GetMaxHealth())
-    recovering = hp<=30 or (recovering and hp<85)
-    local heroes = b:GetNearbyHeroes(1150,true,BOT_MODE_NONE)
-    local allies = b:GetNearbyHeroes(1150,false,BOT_MODE_NONE)
-    local creeps = b:GetNearbyLaneCreeps(850,true)
-    local towers = b:GetNearbyTowers(1050,true)
+    local health=b:GetHealth()
+    local hp=math.min(100,math.floor(100*health/b:GetMaxHealth()))
+    local heroes=b:GetNearbyHeroes(1150,true,BOT_MODE_NONE)
+    local allies=b:GetNearbyHeroes(1150,false,BOT_MODE_NONE)
+    local creeps=b:GetNearbyLaneCreeps(850,true)
+    local towers=b:GetNearbyTowers(1050,true)
     if not heroes or not allies or not creeps or not towers then return end
-    local h,d,n,support = nil,1200,0,0
+    local h,d,n,support=nil,1200,0,0
+    local raw,focus=0,0
     for _,u in ipairs(heroes) do
         if visible(u) then
-            n = n+1
-            local dist = GetUnitToUnitDistance(b,u)
+            n=n+1
+            local dist=GetUnitToUnitDistance(b,u)
             if dist<d then h,d=u,dist end
+            local dps=math.max(0,u:GetAttackDamage())/math.max(0.1,u:GetSecondsPerAttack())
+            raw=raw+dps
+            if u:GetAttackTarget()==b then focus=focus+dps end
         end
     end
-    for _,u in ipairs(allies) do if u~=b and visible(u) then support=support+1 end end
-    local tower = towers[1]
-    local danger = towerRisk(b,towers,t)
-    local creep,low
-    for _,u in ipairs(creeps) do
-        if visible(u) and (not low or u:GetHealth()<low) then creep,low=u,u:GetHealth() end
+    local nearby=false
+    for _,u in ipairs(allies) do
+        if visible(u) and u:GetPlayerID()~=2 and not u:IsIllusion() then
+            support=support+1
+            if h and GetUnitToUnitDistance(u,h)<950 then nearby=true end
+        end
     end
-    local last = creep and low <= creep:GetActualIncomingDamage(b:GetAttackDamage(),DAMAGE_TYPE_PHYSICAL)
-    local r,q,w = b:GetAbilityByName(skills[1]), b:GetAbilityByName(skills[3]), b:GetAbilityByName(skills[4])
-    local target = {}
+    local loss=sense.damage(t,health)
+    recovering=hp<=22 or (hp<=32 and (n>0 or loss>0)) or (recovering and hp<75)
+    local tower=towers[1]
+    local danger=towerRisk(b,towers,t)
+    local deep=support==0 and GetUnitToLocationDistance(b,home)>(t>=720 and 5200 or 10500)
+    local creep,last,predicted=sense.creep(b,t,creeps,visible)
+    local r,q,w=b:GetAbilityByName(skills[1]),b:GetAbilityByName(skills[3]),b:GetAbilityByName(skills[4])
+    local target,spells={},{blade=r,call=q,hunger=w}
+    local impact,damage,grave=0,0,false
     if h then
-        if ready(b,r) and d<=r:GetCastRange() and h:GetHealth()+math.max(0,h:GetHealthRegen())<=r:GetSpecialValueInt("damage")
-            and not h:IsMagicImmune() and not h:HasModifier("modifier_dazzle_shallow_grave") then target.blade=h end
+        impact=math.ceil(h:GetHealth()+math.max(0,h:GetHealthRegen())*0.6)
+        grave=h:HasModifier("modifier_dazzle_shallow_grave")
+        if ready(b,r) and d<=r:GetCastRange() and not h:IsMagicImmune()
+            and not h:HasModifier("modifier_item_aeon_disk_buff")
+            and not h:HasModifier("modifier_abaddon_borrowed_time")
+            and not h:HasModifier("modifier_oracle_false_promise_timer") then
+            damage=r:GetSpecialValueInt("damage")
+            if impact<=damage then target.blade=h end
+        end
         if ready(b,q) and d<=q:GetSpecialValueInt("radius")-30 then target.call=h end
         if ready(b,w) and d<=w:GetCastRange() and not h:IsMagicImmune() then target.hunger=h end
-        if d<=500 and not visible(tower) then target.fight=h end
+        if d<=500 and not visible(tower) and not h:IsAttackImmune() then target.fight=h end
+        spells.mail=sense.item(b,"item_blade_mail")
+        if spells.mail and (focus>0 or d<500) then target.mail=h end
+        spells.blink=sense.item(b,"item_blink")
+        if spells.blink and ready(b,q) and not b:IsRooted() and nearby and hp>=68
+            and support+1>=n and d>=380 and d<=math.min(1000,spells.blink:GetSpecialValueInt("blink_range"))
+            and sense.landingSafe(b,h) then target.blink=h end
     end
     if not b:IsDisarmed() then
-        target.last, target.farm = last and creep or nil, creep
-        local building = tower or (b:GetNearbyBarracks(850,true) or {})[1] or GetAncient(TEAM_DIRE)
+        target.last,target.farm=last and creep or nil,creep
+        local building=tower or (b:GetNearbyBarracks(850,true) or {})[1] or GetAncient(TEAM_DIRE)
         if visible(building) and GetUnitToUnitDistance(b,building)<900 then target.push=building end
     else target.fight=nil end
-    local data = {hp,n,support,bit(recovering),bit(danger),bit(target.blade),bit(target.call),
-        bit(target.hunger),bit(target.last),bit(target.fight),bit(target.farm),bit(target.push)}
-    return {data=data,target=target,spells={blade=r,call=q,hunger=w}}
+    local data={hp,n,support,bit(recovering),bit(danger),bit(target.blade),bit(target.call),
+        bit(target.hunger),bit(target.last),bit(target.fight),bit(target.farm),bit(target.push),
+        2,health,b:GetMaxHealth(),math.floor(b:GetArmor()*10),math.floor(d),math.floor(raw),
+        math.floor(focus),loss,bit(deep),impact,damage,bit(grave),bit(target.mail),bit(target.blink)}
+    local wave
+    if waveMode then
+        if n>0 or danger or loss>0 then safeAfter=t+4 end
+        if deep and t>=safeAfter and hp>=60 and t>=720 then
+            wave=sense.wave(b,home,creep)
+        end
+        data[13],data[27]=3,bit(wave)
+    end
+    return {data=data,target=target,spells=spells,deep=deep,predicted=predicted,wave=wave}
 end
 
 local function request(o,t)
@@ -138,11 +174,13 @@ local function request(o,t)
     if not ok then p.reply="bad" end
 end
 
-local function move(b,name,t)
+local function move(b,name,t,wave)
     if b:IsRooted() then return "blocked" end
     local lane = t<900 and LANE_TOP or LANE_MID
     local pos = home
-    if name=="lane" then pos=GetLaneFrontLocation(TEAM_RADIANT,lane,150)
+    if name=="wave" then pos=wave
+    elseif name=="group" then pos=sense.rally(b,home)
+    elseif name=="lane" then pos=GetLaneFrontLocation(TEAM_RADIANT,lane,-160)
     elseif name=="back" then
         -- A front measured from our furthest creep may lie beyond the tower.
         -- Move toward our fountain instead of walking further into range.
@@ -174,19 +212,65 @@ local function execute(b,o,p,name,t)
         return "unsafe"
     end
     if not canAct(b) then return "blocked" end
-    if name=="heal" or name=="back" or name=="lane" then return move(b,name,t) end
+    local exposed=o.data[2]>0 and o.data[3]==0 and (o.deep or o.data[1]<60 or o.data[2]>1)
+    if exposed and name~="back" and name~="heal" and name~="blade" and name~="mail" then return "unsafe" end
+    if name=="heal" or name=="back" or name=="group" or name=="lane" then return move(b,name,t) end
+    if name=="wave" then
+        if not o.wave then return "changed" end
+        return move(b,name,t,o.wave)
+    end
+    if waveMode and name=="farm" and o.deep and not o.wave then return "unsafe" end
     local u=o.target[name]
     if not u or u~=p.target[name] or not visible(u) then return "changed" end
+    if (name=="push" or name=="fight") and o.data[3]==0 then return "unsafe" end
     local a=o.spells[name]
     if a then
-        if name=="call" then b:Action_UseAbility(a) else b:Action_UseAbilityOnEntity(a,u) end
-        casting={key=p.key,name=name,ability=a,untilTime=t+1.25}
+        if name=="blink" then
+            b:Action_UseAbilityOnLocation(a,u:GetLocation())
+        elseif name=="call" or name=="mail" then
+            b:Action_UseAbility(a)
+        else
+            b:Action_UseAbilityOnEntity(a,u)
+        end
+        casting={key=p.key,name=name,ability=a,target=u,origin=b:GetLocation(),untilTime=t+1.25}
         busy=t+0.5
     else
-        b:Action_AttackUnit(u,false)
+        if name=="last" and o.predicted then bridge.log("AXE_FORECAST "..p.key) end
+        b:Action_AttackUnit(u,name=="last")
         busy=t+math.max(0.42,b:GetAttackPoint()+0.12)
     end
     return "sent"
+end
+
+-- Blink and Call have a single owner. A cooldown caused by damage alone
+-- is insufficient evidence of landing. Never retarget another visible unit.
+local function progress(b,t)
+    local s=casting
+    local jumped=s.name=="blink"
+    local confirmed=s.ability:GetCooldownTimeRemaining()>0
+    if jumped then confirmed=confirmed and GetUnitToLocationDistance(b,s.origin)>250 end
+    if not confirmed and t<s.untilTime then return true end
+    casting=nil
+    local status=confirmed and "cooldown" or "unknown"
+    if s.name=="follow" then
+        bridge.log("AXE_CHAIN "..s.key.." "..status)
+    else
+        bridge.log("AXE_CAST "..s.key.." "..s.name.." "..status)
+    end
+    if not jumped or not confirmed then return false end
+    local q=b:GetAbilityByName(skills[3])
+    local u=s.target
+    if t>s.untilTime or not canAct(b) or not visible(u) or not ready(b,q)
+        or GetUnitToUnitDistance(b,u)>q:GetSpecialValueInt("radius")-15
+        or b:GetHealth()<b:GetMaxHealth()*0.45 or towerRisk(b,b:GetNearbyTowers(1050,true) or {},t) then
+        bridge.log("AXE_CHAIN "..s.key.." cancelled")
+        return false
+    end
+    b:Action_UseAbility(q)
+    casting={key=s.key,name="follow",ability=q,untilTime=t+1.25}
+    bridge.log("AXE_CHAIN "..s.key.." sent")
+    busy=t+0.5
+    return true
 end
 
 function Think()
@@ -204,6 +288,8 @@ function Think()
     if not alive then
         alive,life,recovering=true,life+1,false
         clearAfter,busy,nextRequest=t,t,t
+        sense.reset()
+        safeAfter=t+4
         bridge.log("AXE_LIFE "..life.." "..seq)
     end
     if t<nextThink then return end
@@ -220,12 +306,7 @@ function Think()
             b:GetHealth(),b:GetGold(),b:GetAbilityPoints(),#gear>0 and table.concat(gear,",") or "-"))
     end
     grow(b,t)
-    if casting then
-        local observed=casting.ability:GetCooldownTimeRemaining()>0
-        if not observed and t<casting.untilTime then return end
-        bridge.log("AXE_CAST "..casting.key.." "..casting.name.." "..(observed and "cooldown" or "unknown"))
-        casting=nil
-    end
+    if casting and progress(b,t) then return end
     if t<busy then return end
     if pending then
         local p=pending
@@ -237,8 +318,10 @@ function Think()
             bridge.log("AXE_DROP "..p.key.." "..(expired and "expired" or "invalid"))
             fallback(b,t)
         else
+            bridge.log(string.format("AXE_LATENCY %s %.3f %.3f",p.key,(RealTime()-p.real)*1000,(t-p.at)*1000))
             local outcome=execute(b,observe(b,t),p,name,t)
             bridge.log("AXE_OUT "..p.key.." "..name.." "..outcome)
+            if outcome=="unsafe" and canAct(b) then move(b,"back",t) end
         end
     elseif t>=nextRequest then
         local o=observe(b,t)

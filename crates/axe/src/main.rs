@@ -1,6 +1,12 @@
 //! One stateless decision per visible observation. Same function live and offline.
 #[path = "../../../scripts/linux/probe/http.rs"]
 mod http;
+#[allow(dead_code)]
+#[path = "../../combat/src/lib.rs"]
+mod combat;
+mod policy;
+mod risk;
+use std::time::Instant;
 use std::io::{self, BufRead};
 use std::net::TcpListener;
 
@@ -48,20 +54,54 @@ fn decide(run: &str, input: &str) -> Option<String> {
 }
 
 fn main() -> io::Result<()> {
-    let run = std::env::args().nth(1).expect("match id");
-    if std::env::args().nth(2).as_deref() == Some("--replay") {
-        for row in io::stdin().lock().lines() {
-            println!("{}", decide(&run, &row?).expect("invalid observation"));
+    let mut args = std::env::args().skip(1);
+    let run = args.next().expect("match id");
+    let mode = args.next().unwrap_or_else(|| "--live".into());
+    let threads = args.next().map(|v| v.parse::<u32>().expect("thread count"))
+        .unwrap_or(if mode == "--live" { 2 } else { 1 });
+    if !(1..=4).contains(&threads) || args.next().is_some()
+        || !matches!(mode.as_str(), "--live" | "--replay" | "--scores") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,
+            "usage: axe RUN [--live|--replay|--scores [1..4]]"));
+    }
+    let mut pool = risk::Pool::new(threads);
+    if mode != "--live" {
+        for line in io::stdin().lock().lines() {
+            let row = line?;
+            let start = Instant::now();
+            if let Some(d) = policy::choose(&mut pool, &run, &row) {
+                let ns = start.elapsed().as_nanos();
+                if mode == "--scores" {
+                    let r = d.risk.unwrap_or_default();
+                    println!("{} {} {} {} {ns}", d.reply, d.risk.is_some() as u8, r.hold, r.leave);
+                } else {
+                    println!("{}", d.reply);
+                }
+            } else if let Some(reply) = decide(&run, &row) {
+                // V1 recordings remain reproducible, never accepted on the live endpoint.
+                println!("{reply}");
+            } else {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid observation"));
+            }
         }
         return Ok(());
     }
-    for stream in TcpListener::bind("127.0.0.1:4102")?.incoming().flatten() {
+    println!("AXE_POOL {run} {threads} {}", risk::CASES);
+    for stream in TcpListener::bind("127.0.0.1:4102")?.incoming() {
+        let stream = stream?;
         let Ok(body) = http::read(&stream) else { continue };
-        let reply = std::str::from_utf8(&body).ok()
+        let start = Instant::now();
+        let decision = std::str::from_utf8(&body).ok()
             .and_then(|s| s.strip_prefix('"')?.strip_suffix('"'))
-            .and_then(|s| decide(&run, s))
-            .map(|s| format!("\"{s}\"")).unwrap_or_else(|| "null".into());
-        let _ = http::reply(stream, reply.as_bytes());
+            .and_then(|s| policy::choose(&mut pool, &run, s));
+        if let Some(d) = decision {
+            let ns = start.elapsed().as_nanos();
+            let r = d.risk.unwrap_or_default();
+            println!("AXE_CPU {} {} {} {} {ns}", d.reply, d.risk.is_some() as u8, r.hold, r.leave);
+            let _ = http::reply(stream, format!("\"{}\"",d.reply).as_bytes());
+        } else {
+            let _ = http::reply(stream, b"null");
+        }
     }
     Ok(())
 }

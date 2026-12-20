@@ -583,10 +583,14 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 按前文设置 `DOTA2_HOME`，准备好游戏、OpenHyperAI、Rust 编译器和 Python 3.10+。以下命令会启动一场本地 5v5。天辉 2 号交给 Dota2Mind，其余九人使用固定的 OpenHyperAI 副本。同一局不能再选 `--aggressive`、`--shadow`、`--regression` 或其他阵容。
 
 ```bash
-bash scripts/linux/smoke.sh --axe --full --timescale 32
+bash scripts/linux/smoke.sh --axe --full --threads 2 --timescale 32
 ```
 
-先保存启动时的 `run=...`。本局目录下的 `shop.json` 记录开局配方，`stdout.log` 中的 `AXE_STATUS` 记录约每 15 游戏秒一次的等级、生命、金钱、剩余技能点及六格装备。`result.json` 由胜负采集器生成，`axe.json` 在赛后由 Rust 重算，口径见[实战记录](../../docs/experiments/axe.md)。两份报告分开，复盘失败仍保留赛果。检查 `warnings`、`dropped`、`cancelled` 和 `spells_unconfirmed`。
+把 `--wave` 加到 `--axe --full` 命令可试验[就近收兵](../../docs/experiments/axe-multicore.md)。该开关只允许用于斧王完整局。默认使用第二轮策略，旧版、第二轮与兵线版均能用同一个程序离线重放。
+
+`--threads` 可选 1–4，默认 2，含参与计算的主线程。1 用于串行对照。总容器仍限 4 CPU，游戏、回显和 Rust 共享。运行多个实例前先核对整体负载。每局 `threads` 记录本次预算，`axe.log` 保存每个请求的决定、风险计数和决策耗时。`axe.json` 里 `cpu.risk_us` 是 Rust 推演的微秒分位数，`wall_ms` 与 `game_ms` 分别是 Lua 从发出到读取回复的现实毫秒与游戏毫秒。
+
+先保存启动时的 `run=...`。本局目录下的 `shop.json` 记录开局配方，`stdout.log` 中的 `AXE_STATUS` 记录约每 15 游戏秒一次的等级、生命、金钱、剩余技能点及六格装备。`result.json` 由胜负采集器生成，`axe.json` 在赛后由 Rust 重算，口径见[实战记录](../../docs/experiments/axe-multicore.md)。两份报告分开，复盘失败仍保留赛果。检查 `warnings`、`dropped`、`cancelled` 和 `spells_unconfirmed`。
 
 **复查已有对局。** 在仓库根目录设置 `run` 为自己的运行目录，下面只编译当前源码并读取旧日志。第二次调用查询序号 1，换成日志中其他 `AXE_IN` 的序号即可。输出中的 `received` 为空时，`replay` 仅代表离线推算。`--save` 会写入 `axe.json`，不可和 `--seq` 同用。出现警告时报告命令以非零状态退出。
 
@@ -604,11 +608,32 @@ bash scripts/linux/smoke.sh --axe --full --timescale 32
 )
 ```
 
+**比较多核速度。** 用新版已完赛的目录，运行时不会开局。基准读取同一批输入做四轮，单独比较确实进行了推演的请求。它要求每个线程档位的动作和两项风险计数逐行一致。原版十二字段日志只能用上面的回放命令复核。
+
+```bash
+(
+  set -e
+  : "${run:?请先设置运行目录}"
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  tmp=$(mktemp -d)
+  trap 'unlink "$tmp/axe"; rmdir "$tmp"' EXIT
+  "$compiler" --edition=2021 -O crates/axe/src/main.rs -o "$tmp/axe"
+  python3 -IB scripts/linux/probe/axe_bench.py "$tmp/axe" "$run"
+)
+```
+
+**单独验证装备与斩杀。** 下列命令会启动隔离测试局，预设站位、技能、装备和目标生命。检查服务器观察到的实际嘲讽、刃甲反弹状态和淘汰之刃伤害。这个模式不接受 `--full`，不计入自然胜负。
+
+```bash
+bash scripts/linux/smoke.sh --axe-drill --threads 2 --timescale 8
+```
+
 **无需安装游戏的回归测试。** 在仓库根目录使用 Python、Lua 5.1 或 5.2 和 Rust 1.65+。
 
 ```bash
 python3 -B scripts/metadata/test_axe_shop.py
-python3 -B -m unittest discover -s scripts/linux -p 'test_axe.py'
+python3 -B -m unittest discover -s scripts/linux -p 'test_axe*.py'
 lua scripts/linux/probe/test-axe.lua
 (
   set -e

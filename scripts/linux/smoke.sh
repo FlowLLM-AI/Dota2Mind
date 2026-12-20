@@ -4,10 +4,12 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--threads 1..4]|--axe-drill|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
+threads=
+wave=false
 grave=false
 mode=smoke
 profile=standard
@@ -18,6 +20,14 @@ release=false
 experiment=standard
 while (( $# )); do
     case "$1" in
+        --wave) wave=true ;;
+        --axe-drill)
+            [[ $lineup == normal ]] || usage
+            lineup=axe_drill ;;
+        --threads)
+            [[ -z $threads && ${2:-} =~ ^[1-4]$ ]] || usage
+            threads=$2
+            shift ;;
         --grave) grave=true ;;
         --combo)
             [[ $lineup == normal && ${2:-} =~ ^(sap-first|blade-first|expire)$ ]] || usage
@@ -62,6 +72,8 @@ while (( $# )); do
     esac
     shift
 done
+if [[ $wave == true && $lineup != axe ]]; then usage; fi
+if [[ -n $threads && $lineup != axe && $lineup != axe_drill ]]; then usage; fi
 if [[ $grave == true && $lineup != damage ]]; then usage; fi
 if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
@@ -73,8 +85,9 @@ case $lineup in
     dynamic|damage|combo) observe=yes; scale=${scale:-8} ;;
 esac
 if [[ $lineup == duo || $lineup == tactics ]]; then scale=${scale:-4}; fi
+if [[ $lineup == axe_drill ]]; then scale=${scale:-8}; fi
 scale=${scale:-32}
-if [[ $lineup == native || $observe == yes || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
+if [[ $lineup == axe_drill || $lineup == native || $observe == yes || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
     isolated=yes
     if [[ $mode == full || $profile == aggressive ]]; then usage; fi
 fi
@@ -105,7 +118,13 @@ fi
 if [[ $isolated == yes ]]; then
     mkdir "$d/vscripts/bots"
     cp "$here/probe/native/hero_selection.lua" "$d/vscripts/bots/"
-    if [[ $lineup == team ]]; then
+    if [[ $lineup == axe_drill ]]; then
+        echo 'function Think() end' > "$d/vscripts/bots/bot_generic.lua"
+        echo 'return {tick=function() end,log=print}' > "$d/vscripts/bots/axe_heartbeat.lua"
+        echo 'return {}' > "$d/vscripts/bots/axe_items.lua"
+        printf '\n' >> "$d/vscripts/game/gameinit.lua"
+        cat "$here/probe/axe_drill.lua" >> "$d/vscripts/game/gameinit.lua"
+    elif [[ $lineup == team ]]; then
         echo "$hz" > "$d/hz"
         printf 'return {run="%s", hz=%s, seconds=300}\n' "${d##*/}" "$hz" > "$d/vscripts/bots/team_config.lua"
         cp "$here/probe/team.lua" "$d/vscripts/bots/ability_item_usage_generic.lua"
@@ -120,10 +139,12 @@ if [[ $isolated == yes ]]; then
         adaptive=false
         if [[ $experiment == adaptive ]]; then adaptive=true; fi
         printf 'return {run="%s", mode="%s", motion=%s, release=%s, adaptive=%s, compare=%s}\n' "${d##*/}" "$lineup" "$motion" "$release" "$adaptive" "$([[ -n $arm ]] && echo true || echo false)" > "$d/vscripts/bots/run_id.lua"
-        printf '\nlocal D2MScoring = %s\n' "$([[ $lineup == tactics ]] && echo true || echo false)" >> "$d/vscripts/game/gameinit.lua"
-        printf 'local D2MMotion = %s\n' "$motion" >> "$d/vscripts/game/gameinit.lua"
-        printf 'local D2MAdaptive = %s\n' "$adaptive" >> "$d/vscripts/game/gameinit.lua"
-        cat "$here/probe/blink_setup.lua" "$here/probe/$setup.lua" >> "$d/vscripts/game/gameinit.lua"
+        {
+            printf '\nlocal D2MScoring = %s\n' "$([[ $lineup == tactics ]] && echo true || echo false)"
+            printf 'local D2MMotion = %s\n' "$motion"
+            printf 'local D2MAdaptive = %s\n' "$adaptive"
+            cat "$here/probe/blink_setup.lua" "$here/probe/$setup.lua"
+        } >> "$d/vscripts/game/gameinit.lua"
     elif [[ $observe == yes ]]; then
         printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/run_id.lua"
         cp "$here/probe/$lineup.lua" "$d/vscripts/bots/bot_generic.lua"
@@ -157,11 +178,6 @@ if [[ $isolated == yes ]]; then
 else
     cp -a src/oha-cb814c6/bots "$d/vscripts/"
     cp -a src/oha-cb814c6/game/. "$d/vscripts/game/"
-    if [[ $lineup == axe ]]; then
-        cp "$here"/../../bots/axe/*.lua "$d/vscripts/bots/"
-        printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/axe_run.lua"
-        "$compiler" --edition=2021 -O "$here/../../crates/axe/src/main.rs" -o "$d/axe"
-    fi
     if [[ $lineup == shadow ]]; then
         cp "$here/probe/shadow.lua" "$d/vscripts/bots/mind_shadow.lua"
         # Pin the offline comparison before either team has seen the first tick.
@@ -180,6 +196,13 @@ echo "$profile" > "$d/profile"
 if [[ $mode == full || $isolated == yes ]]; then
     awk '$1=="\"buildid\"" {gsub(/\"/,"",$2);print $2;exit}' game/steamapps/appmanifest_570.acf >"$d/build-id"
     grep -Eq '^[0-9]+$' "$d/build-id" || { echo "Missing Steam build ID." >&2; exit 1; }
+fi
+if [[ $lineup == axe || $lineup == axe_drill ]]; then
+    cp "$here"/../../bots/axe/*.lua "$d/vscripts/bots/"
+    printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/axe_run.lua"
+    "$compiler" --edition=2021 -O "$here/../../crates/axe/src/main.rs" -o "$d/axe"
+    echo "${threads:-2}" > "$d/threads"
+    echo "return {enabled=$wave}" > "$d/vscripts/bots/axe_wave.lua"
 fi
 if [[ $lineup == axe ]]; then
     python3 -B "$here/../metadata/axe_shop.py" game "$d"
@@ -227,7 +250,9 @@ fi
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
             if [[ $LINEUP == duo || $LINEUP == tactics || $OBSERVE == yes ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
-            if [[ $OBSERVE == yes ]]; then
+            if [[ $LINEUP == axe_drill ]]; then
+                /case/axe "$MATCH_ID" --live "$(cat /case/threads)" >/case/axe.log 2>&1 &
+            elif [[ $OBSERVE == yes ]]; then
                 "/case/$LINEUP" "$MATCH_ID" "--$LINEUP-live" >"/case/$LINEUP.log" 2>&1 &
             elif [[ $LINEUP == tactics ]]; then
                 /case/tactics "$MATCH_ID" --tactics "$(cat /case/build-id)" "$ARM" "$EXPERIMENT" >/case/tactics.log 2>&1 &
@@ -247,7 +272,7 @@ fi
             /case/echo >/case/echo.log 2>&1 &
             if [[ $LINEUP == axe ]]; then
                 for f in /case/vscripts/bots/*axe*.lua; do luac5.2 -p "$f" || exit 1; done
-                /case/axe "$MATCH_ID" >/case/axe.log 2>&1 &
+                /case/axe "$MATCH_ID" --live "$(cat /case/threads)" >/case/axe.log 2>&1 &
             elif [[ $LINEUP == shadow ]]; then
                 luac5.2 -p /case/vscripts/bots/mind_shadow.lua || exit 1
                 /case/shadow --shadow-live >/case/shadow.log 2>&1 &

@@ -37,6 +37,82 @@ FEATURES = (
 )
 
 
+EXTRA = (
+    "version",
+    "health",
+    "max_hp",
+    "armor10",
+    "nearest",
+    "raw_dps",
+    "focused_dps",
+    "recent_loss",
+    "isolated",
+    "impact_hp",
+    "blade_damage",
+    "grave",
+    "mail",
+    "blink",
+)
+SPELLS = ("blade", "call", "hunger", "mail", "blink")
+
+
+def percentiles(values):
+    ordered = sorted(values)
+    return {
+        "n": len(values),
+        **{
+            f"p{q}": round(ordered[math.ceil(len(ordered) * q / 100) - 1], 3)
+            for q in (50, 95, 99)
+            if ordered
+        },
+    }
+
+
+def check_cpu(lines, run, threads, scores, received, trace=None):
+    """Match every logged service result and both risk counts to a serial replay."""
+    it = iter(lines)
+    require(
+        1 <= threads <= 4 and next(it, "").strip() == f"AXE_POOL {run} {threads} 16384",
+        "pool configuration mismatch",
+    )
+    seen = set()
+    risk_times, fast_times = [], []
+    state = None
+    high_risk_back = 0
+    for line in it:
+        tag, *row, ns = line.split()
+        require(
+            tag == "AXE_CPU" and len(row) == 7 and ns.isdigit(), "bad service event"
+        )
+        number = int(row[2])
+        require(
+            1 <= number <= len(scores)
+            and number not in seen
+            and row == scores[number - 1].split()[:-1],
+            "service differs from serial replay",
+        )
+        seen.add(number)
+        if row[4] == "1":
+            hold, leave = map(int, row[5:])
+            require(0 <= leave <= hold <= 16384, "impossible risk counts")
+            high_risk_back += int(row[3] == "back" and hold >= 4096 and leave < hold)
+            if number == trace:
+                state = dict(
+                    hold=hold, leave=leave, cases=16384, compute_us=int(ns) / 1000
+                )
+        (risk_times if row[4] == "1" else fast_times).append(int(ns) / 1000)
+    require(set(received) <= seen, "missing service decisions")
+    return dict(
+        threads=threads,
+        trace=state,
+        high_risk_back=high_risk_back,
+        cases=16384,
+        verified=len(seen),
+        risk_us=percentiles(risk_times),
+        fast_us=percentiles(fast_times),
+    )
+
+
 def death_summary(samples):
     """Describe the last five observed seconds, never treating a retreat order as an escape."""
     if not samples:
@@ -56,8 +132,10 @@ def death_summary(samples):
     )
 
 
-def audit(lines, run, replay, trace=None):
+def audit(lines, run, replay, trace=None, service=None):
     inputs, receipts, casts = [], {}, {}
+    latency, chains, forecasts = {}, {}, set()
+    width = None
     score, status = None, []
     drops, sent, cancelled, cooldown = Counter(), Counter(), Counter(), Counter()
     life = seq = deaths = interrupted = 0
@@ -67,7 +145,13 @@ def audit(lines, run, replay, trace=None):
     emergency, shop_waits = Counter(), Counter()
     first_ten = Counter()
     times, discarded, equipment = [], {}, {}
+    recovering = False
+    recovery_seconds = 0.0
+    recovery_starts = 0
+    restricted = Counter()
     for line in lines:
+        if "not a teammate!" in line:
+            restricted[line.split()[0].strip("'")] += 1
         if not line.startswith("AXE_"):
             continue
         event, *fields = line.split()
@@ -83,22 +167,36 @@ def audit(lines, run, replay, trace=None):
                 deaths += 1
                 death_windows.append(death_summary(samples))
                 samples.clear()
+                recovering = False
                 interrupted += int(pending)
                 pending = False
         elif event == "AXE_IN":
             t, match_id, generation, number, *values = fields
+            width = width or len(values)
             require(
                 active
                 and not pending
                 and match_id == run
                 and int(generation) == life
                 and int(number) == seq + 1
-                and len(values) == 12,
+                and len(values) == width
+                and (
+                    width == 12
+                    or (width == 26 and values[12] == "2")
+                    or (width == 27 and values[12] == "3")
+                ),
                 "unexpected observation",
             )
             require(
                 math.isfinite(float(t)) and float(t) >= previous, "clock regression"
             )
+            # Only the distance between successive observations in the same life.
+            # No time is inferred while dead or after the final observation.
+            if recovering:
+                recovery_seconds += max(0.0, float(t) - max(previous, 0.0))
+            if values[3] == "1" and not recovering and float(t) >= 0:
+                recovery_starts += 1
+            recovering = values[3] == "1"
             previous, seq, pending = float(t), int(number), True
             inputs.append(" ".join(fields[1:]))
             times.append(previous)
@@ -114,6 +212,42 @@ def audit(lines, run, replay, trace=None):
             if 0 <= previous < 600:
                 first_ten["inputs"] += 1
                 first_ten["at_most_30"] += int(int(values[0]) <= 30)
+        elif event in ("AXE_LATENCY", "AXE_CHAIN", "AXE_FORECAST"):
+            match_id, generation, number, *rest = fields
+            require(
+                width in (26, 27)
+                and active
+                and (match_id, int(generation), int(number)) == (run, life, seq),
+                "stale action detail",
+            )
+            if event == "AXE_LATENCY":
+                wall, game_ms = map(float, rest)
+                require(
+                    pending
+                    and seq not in latency
+                    and 0 <= wall <= 350.001
+                    and 0 <= game_ms <= 850.001,
+                    "invalid latency",
+                )
+                latency[seq] = (wall, game_ms)
+            elif event == "AXE_FORECAST":
+                require(
+                    pending and not rest and seq not in forecasts, "invalid forecast"
+                )
+                forecasts.add(seq)
+            else:
+                (state,) = rest
+                prev = chains.get(seq)
+                require(
+                    receipts.get(seq) == ("blink", "sent")
+                    and casts.get(seq) == "cooldown"
+                    and (
+                        (prev is None and state in ("sent", "cancelled"))
+                        or (prev == "sent" and state in ("cooldown", "unknown"))
+                    ),
+                    "invalid blink follow-up",
+                )
+                chains[seq] = state
         elif event in ("AXE_OUT", "AXE_DROP", "AXE_CAST"):
             match_id, generation, number, choice, *result = fields
             require(
@@ -123,7 +257,7 @@ def audit(lines, run, replay, trace=None):
             if event == "AXE_CAST":
                 require(
                     seq not in casts
-                    and choice in ("blade", "call", "hunger")
+                    and choice in SPELLS
                     and receipts.get(seq) == (choice, "sent")
                     and result in (["cooldown"], ["unknown"]),
                     "unmatched cast",
@@ -202,7 +336,14 @@ def audit(lines, run, replay, trace=None):
         inputs and receipts and status and score is not None,
         "missing observations, replies, inventory or score",
     )
+    if width in (26, 27):
+        require(latency.keys() == receipts.keys(), "missing latency")
+        require(
+            all(receipts.get(k) == ("last", "sent") for k in forecasts),
+            "unexpected last-hit forecast",
+        )
     predictions = replay(inputs)
+    cpu = service(inputs, receipts) if service and width in (26, 27) else None
     require(len(predictions) == len(inputs), "incomplete replay")
     for i, (row, prediction) in enumerate(zip(inputs, predictions), 1):
         key = " ".join(row.split()[:3])
@@ -224,7 +365,10 @@ def audit(lines, run, replay, trace=None):
             seq=trace,
             life=int(generation),
             seconds=times[trace - 1],
-            observation=dict(zip(FEATURES, map(int, values))),
+            observation=dict(zip(FEATURES + EXTRA + ("wave",), map(int, values))),
+            latency_ms=latency.get(trace),
+            chain=chains.get(trace),
+            risk=cpu["trace"] if cpu else None,
             replay=predictions[trace - 1].split()[-1],
             received=action,
             receipt=outcome,
@@ -232,6 +376,14 @@ def audit(lines, run, replay, trace=None):
         )
     return dict(
         trace=example,
+        teammate_only_warnings=restricted,
+        cpu=cpu,
+        wall_ms=percentiles([x[0] for x in latency.values()]),
+        game_ms=percentiles([x[1] for x in latency.values()]),
+        predicted_last_orders=len(forecasts),
+        recovery_starts=recovery_starts,
+        recovery_game_seconds=round(recovery_seconds, 3),
+        blink_followup=Counter(chains.values()),
         observations=seq,
         first_equipped=equipment,
         first_ten=first_ten,
@@ -247,9 +399,7 @@ def audit(lines, run, replay, trace=None):
         submitted=sent,
         cancelled=cancelled,
         cooldowns=cooldown,
-        spells_unconfirmed=sum(
-            sent[k] - cooldown[k] for k in ("call", "hunger", "blade")
-        ),
+        spells_unconfirmed=sum(sent[k] - cooldown[k] for k in SPELLS),
         score=score,
         last_status=status[-1],
         purchases=purchases,
@@ -284,9 +434,9 @@ def report(binary, folder, trace=None):
         "changed engine result or scripts",
     )
 
-    def replay(rows):
+    def replay(rows, mode="--replay"):
         return subprocess.run(
-            [str(binary), folder.name, "--replay"],
+            [str(binary), folder.name, mode],
             input="\n".join(rows) + "\n",
             text=True,
             stdout=subprocess.PIPE,
@@ -294,8 +444,20 @@ def report(binary, folder, trace=None):
             timeout=30,
         ).stdout.splitlines()
 
+    def service(inputs, received):
+        threads = int((folder / "threads").read_text())
+        with (folder / "axe.log").open() as events:
+            return check_cpu(
+                events,
+                folder.name,
+                threads,
+                replay(inputs, "--scores"),
+                received,
+                trace,
+            )
+
     with (folder / "stdout.log").open(errors="replace") as f:
-        result = audit(f, folder.name, replay, trace)
+        result = audit(f, folder.name, replay, trace, service)
     warnings = check_shop(folder, game, result)
     if (
         "item_recipe_blade_mail" in result["purchases"]

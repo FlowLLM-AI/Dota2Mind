@@ -10,6 +10,7 @@
 | 空技能、队列、物品错误是谁触发的 | [兼容性与对照](openhyperai-compatibility.md) | 核对上游提交与运行副本，按场景查错误栈、警告和回退 |
 | 能否自然完赛、自动换边、四路并发 | [完整对局](full-matches.md) | [复核旧批次](../../scripts/linux/README.md#evaluation)。10 场配对记录与 2 场诊断分别列出 |
 | 单次伤害、两次命中怎样算 | [单次结算](damage.md) · [两击顺序](../07-combat-engine.md) | [旧日志重算](../../scripts/linux/README.md#damage) · [真实组合施法](../../scripts/linux/README.md#combo) |
+| 多核推演花多久、跳刀和刃甲是否真的生效 | [斧王第二轮](axe-multicore.md) | [固定输入回放和连招实测](../../scripts/linux/README.md#axe)。单独统计 Rust 计算和局内往返 |
 | 斧王实际做了什么、购买是否合成、旧指令是否被丢弃 | [单英雄接管](axe.md) | [启动与逐条重放](../../scripts/linux/README.md#axe)。只统计已收到的决策，另列失联、取消和死亡中断 |
 | 真实比赛的预测能否及时、准确 | [四场旁观](shadow.md) | [只读复查](../../scripts/linux/README.md#shadow)。前三局用于诊断，第四局单列 |
 | Lua 能看到什么、谁能发动作 | [原生查询](../01-bot-api.md#native-check) · [取消](../01-bot-api.md#actions) · [跳吼](../01-bot-api.md#blink) | 在对应专题保留逐帧证据，避免拆开操作和结果 |

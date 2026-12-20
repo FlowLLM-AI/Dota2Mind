@@ -20,6 +20,8 @@ local bot = {
     GetAbilityByName=no, GetNearbyHeroes=empty, GetNearbyBarracks=empty,
     GetNearbyLaneCreeps=function(_,_,enemy) return enemy and {target} or cover end,
     GetNearbyTowers=function() return {tower} end, GetAttackPoint=function() return 0.3 end,
+    IsMuted=no, GetArmor=zero, GetAttackRange=function() return 150 end,
+    GetCurrentMovementSpeed=function() return 300 end,
     GetAttackDamage=function() return 55 end,
     Action_MoveToLocation=function(_,pos) moves[#moves+1]=pos end,
     Action_AttackUnit=function(_,u) attacks[#attacks+1]=u end
@@ -31,13 +33,16 @@ GetGameState=function() return GAME_STATE_GAME_IN_PROGRESS end
 DotaTime=function() return now end
 RealTime=function() return now/4 end
 Vector=function(x,y) return {x=x,y=y} end
+GetUnitToLocationDistance=function() return 300 end
 GetUnitToUnitDistance=function() return 300 end
 GetLaneFrontLocation=function() return "lane" end
 GetAncient=no
 GetItemCost=function() return 100 end
 GetScriptDirectory=function() return "mock" end
 package.loaded["mock/axe_run"]="test"
+package.loaded["mock/axe_wave"]={enabled=false}
 package.loaded["mock/axe_items"]={}
+package.loaded["mock/axe_sense"]=dofile("bots/axe/axe_sense.lua")
 package.loaded["mock/axe_heartbeat"]={tick=no,log=function(line) history[#history+1]=line end}
 
 function CreateHTTPRequest()
@@ -96,21 +101,21 @@ fifth.reply("lane")
 tower=unit()
 cover={}
 step(3.1)
-assert(logged("AXE_OUT test 2 5 lane unsafe") and #moves==2)
+assert(logged("AXE_OUT test 2 5 lane unsafe") and #moves==3)
 cover={unit(),unit()}
 aggro=cover[1]
-local sixth=step(3.4)
+local sixth=step(3.45)
 assert(sixth.tower=="0")
 sixth.reply("push")
 aggro=bot
-step(3.5)
+step(3.55)
 assert(logged("AXE_OUT test 2 6 push unsafe") and #attacks==0)
 aggro=cover[1]
-local seventh=step(3.8)
+local seventh=step(3.9)
 assert(seventh.tower=="1")
 seventh.reply("back")
-step(3.9)
-assert(#moves==3)
+step(4.0)
+assert(#moves==5)
 tower=nil
 target=unit()
 target.GetHealth=function() return 30 end
@@ -126,3 +131,111 @@ ninth.reply("last")
 step(7.5)
 assert(#attacks==1 and attacks[1]==target)
 print("Axe callback, life, timeout, tower and last-hit checks passed.")
+
+-- Predict a last hit that is not available yet, but skip a creep already
+-- expected to die. A gap in sight discards the damage rate.
+local sense=package.loaded["mock/axe_sense"]
+local creep=unit()
+local value=132
+creep.GetHealth=function() return value end
+creep.GetActualIncomingDamage=function() return 55 end
+sense.reset()
+local function checkCreep(t,list)
+    return sense.creep(bot,t,list,function(u) return u:CanBeSeen() end)
+end
+checkCreep(0,{creep})
+value=96
+local u,last,predicted=checkCreep(0.5,{creep})
+assert(u==creep and last and predicted)
+value=10
+assert(not checkCreep(0.6,{creep}))
+checkCreep(0.7,{})
+value=93
+u,last=checkCreep(0.8,{creep})
+assert(u==creep and not last)
+assert(sense.damage(1,600)==0 and sense.damage(1.7,400)==200)
+sense.reset()
+assert(sense.damage(1.8,320)==0)
+print("Creep forecast and damage history checks passed.")
+
+-- Same handle disappears between landing and Call. No retarget or replay.
+local enemy,ally=unit(),unit()
+local distance,travel=720,0
+local daggerCD,callCD,mailCD=0,0,0
+local blinks,calls,mails=0,0,0
+local q={GetLevel=function() return 1 end,IsFullyCastable=yes,GetSpecialValueInt=function() return 315 end,
+    GetCooldownTimeRemaining=function() return callCD end}
+local dagger={GetName=function() return "item_blink" end,IsFullyCastable=function() return daggerCD==0 end,
+    GetSpecialValueInt=function() return 1200 end,GetCooldownTimeRemaining=function() return daggerCD end}
+local mail={GetName=function() return "item_blade_mail" end,IsFullyCastable=function() return mailCD==0 end,
+    GetCooldownTimeRemaining=function() return mailCD end}
+function bot:GetItemInSlot(slot)
+    if slot==0 then return dagger end
+    if slot==1 then return mail end
+end
+function bot:GetAbilityByName(name) if name=="axe_berserkers_call" then return q end end
+bot.GetLocation=function() return "origin" end
+bot.IsSilenced=no
+function bot:Action_UseAbilityOnLocation(a,pos)
+    assert(a==dagger and pos=="landing")
+    blinks=blinks+1
+    daggerCD=15
+end
+function bot:Action_UseAbility(a)
+    if a==q then calls=calls+1; callCD=12
+    else assert(a==mail); mails=mails+1; mailCD=25 end
+end
+enemy.GetLocation=function() return "landing" end
+enemy.GetHealth=function() return 600 end
+enemy.GetHealthRegen=zero
+enemy.HasModifier=no
+enemy.IsAttackImmune=no
+enemy.GetAttackDamage=function() return 60 end
+enemy.GetSecondsPerAttack=function() return 1 end
+enemy.GetAttackTarget=no
+ally.GetPlayerID=function() return 1 end
+ally.IsIllusion=no
+function bot:GetNearbyHeroes(_,opponent) return opponent and {enemy} or {ally} end
+GetUnitToUnitDistance=function() return distance end
+GetUnitToLocationDistance=function(_,pos) return pos=="origin" and travel or 500 end
+IsLocationPassable=yes
+target=nil
+step(9).reply("blink")
+step(9.1)
+assert(blinks==1 and calls==0)
+enemy.CanBeSeen=no
+distance,travel=80,670
+step(9.2)
+assert(logged("AXE_CHAIN test 2 10 cancelled") and calls==0)
+enemy.CanBeSeen=yes
+distance,travel,daggerCD=720,0,0
+step(11).reply("blink")
+step(11.1)
+distance,travel=80,680
+step(11.2)
+step(11.3)
+assert(blinks==2 and calls==1 and logged("AXE_CHAIN test 2 11 cooldown"))
+step(12).reply("mail")
+step(12.1)
+step(12.2)
+assert(mails==1 and logged("AXE_CAST test 2 12 mail cooldown"))
+print("Axe landing, fog cancellation, Call and Blade Mail checks passed.")
+
+-- Do not redirect to a different creep or farm a faraway wave.
+LANE_TOP,LANE_MID,LANE_BOT=1,2,3
+local fronts={{x=8100,y=0},{x=9200,y=3500},{x=7000,y=0}}
+local base={x=0,y=0}
+GetLaneFrontLocation=function(_,lane) return fronts[lane] end
+GetUnitToLocationDistance=function(a,pos)
+    if a==creep then return distance end
+    return math.abs(pos.x-6000)
+end
+creep.GetLocation=function() return "creep" end
+assert(sense.wave(bot,base,nil)==fronts[3])
+distance=4500
+assert(sense.wave(bot,base,creep)=="creep")
+distance=10100
+assert(sense.wave(bot,base,creep)==nil)
+IsLocationPassable=no
+assert(sense.wave(bot,base,nil)==nil)
+print("Wave range and selection checks passed.")
