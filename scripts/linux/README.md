@@ -252,8 +252,8 @@ bash scripts/linux/smoke.sh --tactics --timescale 8
   compiler=${RUSTC:-rustc}
   if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
   "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
-  python3 -I "$p/tactics_report.py" "$tmp/trial" "$run"
-  python3 -I "$p/tactics_report.py" "$tmp/trial" "$old"
+  python3 -IB "$p/tactics_report.py" "$tmp/trial" "$run"
+  python3 -IB "$p/tactics_report.py" "$tmp/trial" "$old"
   TACTICS_BIN="$tmp/trial" TACTICS_RUN="$run" python3 -B "$p/test_tactics.py"
 )
 ```

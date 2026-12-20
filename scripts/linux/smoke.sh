@@ -192,7 +192,7 @@ if [[ $mode == full ]]; then
 fi
 if [[ $isolated == yes ]]; then
     if [[ $lineup == tactics ]]; then
-        python3 -I "$here/probe/tactics_report.py" "$d/tactics" "$d" | tee "$d/summary.txt"
+        python3 -IB "$here/probe/tactics_report.py" "$d/tactics" "$d" | tee "$d/summary.txt"
     else
         python3 -I "$here/probe/${lineup}_report.py" "$d/stdout.log" | tee "$d/summary.txt"
     fi
