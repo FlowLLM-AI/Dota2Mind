@@ -307,7 +307,17 @@ def task_windows(inputs, receipts, chains, seen_at, latency):
     return windows
 
 
-def audit(lines, run, replay, trace=None, service=None, compare=False, tasks=False):
+def audit(
+    lines,
+    run,
+    replay,
+    trace=None,
+    service=None,
+    compare=False,
+    tasks=False,
+    *,
+    lane=False,
+):
     blink_seen_at = None
     inputs, receipts, casts = [], {}, {}
     latency, chains, forecasts = {}, {}, set()
@@ -546,9 +556,12 @@ def audit(lines, run, replay, trace=None, service=None, compare=False, tasks=Fal
         else:
             raise ValueError("unrecognized event: " + event)
     require(
-        inputs and receipts and status and score is not None,
-        "missing observations, replies, inventory or score",
+        inputs and receipts and status, "missing observations, replies or inventory"
     )
+    if lane:
+        require(score is None, "unexpected final score in lane trial")
+    else:
+        require(score is not None, "missing final score")
     if width in (26, 27, 28):
         require(latency.keys() == receipts.keys(), "missing latency")
         require(
@@ -652,16 +665,7 @@ def check_shop(folder, game, result):
     return []
 
 
-def report(binary, folder, trace=None, compare=False, tasks=False):
-    game = match.summarize(folder, write=False)
-    require(
-        game["completed"] and game["lineup"] == "axe", "expected a completed Axe match"
-    )
-    require(
-        game == json.loads((folder / "result.json").read_text()),
-        "changed engine result or scripts",
-    )
-
+def replay_log(binary, folder, trace=None, compare=False, tasks=False, *, lane=False):
     def replay(rows, mode="--replay"):
         return subprocess.run(
             [str(binary), folder.name, mode] + (["1"] if mode == "--scores" else []),
@@ -687,7 +691,19 @@ def report(binary, folder, trace=None, compare=False, tasks=False):
             return cpu
 
     with (folder / "stdout.log").open(errors="replace") as f:
-        result = audit(f, folder.name, replay, trace, service, compare, tasks)
+        return audit(f, folder.name, replay, trace, service, compare, tasks, lane=lane)
+
+
+def report(binary, folder, trace=None, compare=False, tasks=False):
+    game = match.summarize(folder, write=False)
+    require(
+        game["completed"] and game["lineup"] == "axe", "expected a completed Axe match"
+    )
+    require(
+        game == json.loads((folder / "result.json").read_text()),
+        "changed engine result or scripts",
+    )
+    result = replay_log(binary, folder, trace, compare, tasks)
     warnings = check_shop(folder, game, result)
     if (
         "item_recipe_blade_mail" in result["purchases"]

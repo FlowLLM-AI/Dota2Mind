@@ -580,7 +580,26 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 
 ### 单英雄斧王实战
 
-要重复比较一次改动，使用[斧王打磨流程](../../docs/experiments/axe-pipeline.md)。在仓库根目录指定 `history_run` 为一场已完成且复盘健康的斧王对局目录。以下命令在回归通过后**实际启动两场完整局**。
+<a id="lane-test"></a>
+
+**只跑对线前 15 分钟。** 用下面的命令先做回归检查，再串行启动两场真实 5v5。指定一局已完成且有风险推演记录的健康斧王历史局。`--pairs 1` 为原策略、候选策略各一局。`--pairs 2` 为原、候、候、原四局。每局最多使用 8 核。首次运行会打印 `batch=...`。
+
+```bash
+history_run="$DOTA2_HOME/runs/full-8inAl3Ix"
+python3 -IB scripts/linux/axe_pipeline.py lane --history "$history_run" --pairs 1
+```
+
+[对线实验](../../docs/experiments/axe-pipeline.md#lane)固定开 `--growth --wave --guard`，服务器每 5 分钟采样，15 分钟采样后终止，仅保存 `lane-*/lane.json`。计分点后终止进程有短暂延迟，最后可能有未完成的请求。此模式没有胜负。候选只会尝试补原目标，两个模式都会记录补刀取消原因，均不改变默认完整局。
+
+```bash
+# batch 取上一步输出，复核原始日志和批次报告，不开局
+python3 -IB scripts/linux/axe_pipeline.py audit "${batch:?请设置批次目录}"
+
+# 也能单独分析一场或多场完整局的前 15 分钟，不要求原局有对线采样
+python3 -IB scripts/linux/probe/axe_lane.py --history "$history_run"
+```
+
+要重复比较一次撤退路线改动，使用[斧王打磨流程](../../docs/experiments/axe-pipeline.md)。在仓库根目录指定 `history_run` 为一场已完成且复盘健康的斧王对局目录。以下命令在回归通过后**实际启动两场完整局**。
 
 ```bash
 python3 -IB scripts/linux/axe_pipeline.py run --history "${history_run:?请设置历史局目录}" --pairs 1

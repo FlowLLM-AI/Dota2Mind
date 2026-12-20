@@ -4,12 +4,13 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--growth] [--guard] [--route shadow|live] [--threads auto|1..8]|--axe-drill [--growth]|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--lane-test baseline|finish] [--wave] [--growth] [--guard] [--route shadow|live] [--threads auto|1..8]|--axe-drill [--growth]|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
 threads=
 wave=false
+lane_test=
 guard=false
 route=
 growth=false
@@ -23,6 +24,10 @@ release=false
 experiment=standard
 while (( $# )); do
     case "$1" in
+        --lane-test)
+            [[ -z $lane_test && ${2:-} =~ ^(baseline|finish)$ ]] || usage
+            lane_test=$2
+            shift ;;
         --wave) wave=true ;;
         --guard) guard=true ;;
         --route)
@@ -81,6 +86,10 @@ while (( $# )); do
     esac
     shift
 done
+if [[ -n $lane_test ]]; then
+    [[ $lineup == axe && $mode == smoke && -z $route ]] || usage
+    mode=full
+fi
 if [[ ( $wave == true || $guard == true || -n $route ) && $lineup != axe ]]; then usage; fi
 if [[ ( -n $threads || $growth == true ) && $lineup != axe && $lineup != axe_drill ]]; then usage; fi
 if [[ $grave == true && $lineup != damage ]]; then usage; fi
@@ -116,7 +125,9 @@ if [[ -z ${RUSTC:-} && -x runtime/rust/bin/rustc ]]; then compiler=runtime/rust/
 runner=(docker)
 if ! docker info >/dev/null 2>&1; then runner=(sudo -n docker); fi
 mkdir -p runs
-d=$(mktemp -d "$base/runs/$mode-XXXXXXXX")
+prefix=$mode
+if [[ -n $lane_test ]]; then prefix=lane; fi
+d=$(mktemp -d "$base/runs/$prefix-XXXXXXXX")
 echo "run=$d"
 mkdir -p "$d/vscripts" "$d/home/.steam/sdk64"
 cp -a game/game/dota/scripts/vscripts/. "$d/vscripts/"
@@ -225,6 +236,11 @@ if [[ $lineup == axe || $lineup == axe_drill ]]; then
     drill=false
     if [[ $lineup == axe_drill ]]; then drill=true; fi
     route_field=
+    if [[ -n $lane_test ]]; then
+        route_field=", laneTest=\"$lane_test\""
+        echo "$lane_test" > "$d/lane-test"
+        cat "$here/probe/lane_score.lua" >> "$d/vscripts/bots/events.lua"
+    fi
     if [[ -n $route ]]; then route_field=", route=\"$route\""; fi
     echo "return {wave=$wave, guard=$guard, growth=$growth, drill=$drill$route_field}" > "$d/vscripts/bots/axe_options.lua"
     if [[ $growth == true ]]; then
@@ -324,6 +340,7 @@ fi
         extra=()
         if [[ $MODE == full ]]; then
             limit=3600
+            if [[ -f /case/lane-test ]]; then limit=900; fi
             extra=(+sv_logecho 1 +sv_logfile 0 +log on)
         fi
         date +%s.%N > /case/start
@@ -348,6 +365,10 @@ fi
             while kill -0 "$pid" 2>/dev/null; do
                 sleep 2
                 ps -C dota2 -o rss=,cputimes= >>/case/resources || :
+                if [[ -f /case/lane-test ]] && grep -q "^MIND_LANE 900 " /case/stdout.log; then
+                    kill -TERM "$pid" 2>/dev/null || :
+                    break
+                fi
                 if grep -q "^S:Gamerules: entering state .*DOTA_GAMERULES_STATE_POST_GAME" /case/stdout.log; then
                     sleep 2
                     kill -TERM "$pid" 2>/dev/null || :
@@ -362,6 +383,10 @@ fi
         if [[ $MODE == full ]]; then exit 0; fi
         if [[ $ISOLATED == yes && $LINEUP != native && $rc == 143 ]]; then exit 0; fi
         if [[ $rc != 124 ]]; then exit "$rc"; fi'
+if [[ -n $lane_test ]]; then
+    python3 -IB "$here/probe/axe_lane.py" "$d" | tee "$d/lane.json"
+    exit 0
+fi
 if [[ $mode == full ]]; then
     python3 -IB "$here/probe/match.py" "$d"
     if [[ $lineup == axe ]]; then

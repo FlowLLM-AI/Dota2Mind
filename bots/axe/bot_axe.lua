@@ -224,7 +224,15 @@ local function execute(b,o,p,name,t)
     end
     if waveMode and name=="farm" and o.contact.deep and not o.wave then return "unsafe" end
     local u=o.target[name]
-    if not u or u~=p.target[name] or not visible(u) then return "changed" end
+    local retry=false
+    if not u or u~=p.target[name] or not visible(u) then
+        if not options.laneTest or name~="last" or t<0 or t>=900 then return "changed" end
+        u=p.target.last
+        local reason=farm.finish(b,u,visible)
+        retry=reason=="ready" and options.laneTest=="finish"
+        bridge.log("MIND_LAST "..p.key.." "..reason.." "..bit(retry))
+        if not retry then return "changed" end
+    end
     if (name=="push" or name=="fight") and o.contact.allies==0 then return "unsafe" end
     local a=o.spells[name]
     if a then
@@ -238,7 +246,7 @@ local function execute(b,o,p,name,t)
         casting={key=p.key,name=name,ability=a,target=u,origin=b:GetLocation(),untilTime=t+1.25}
         busy=t+0.5
     else
-        if name=="last" and o.predicted then bridge.log("AXE_FORECAST "..p.key) end
+        if name=="last" and not retry and o.predicted then bridge.log("AXE_FORECAST "..p.key) end
         b:Action_AttackUnit(u,name=="last")
         busy=t+math.max(0.42,b:GetAttackPoint()+0.12)
     end

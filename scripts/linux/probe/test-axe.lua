@@ -394,3 +394,65 @@ route:reset()
 route:sample(bot,3,log)
 assert(#lines==5)
 print("Retreat path, tower, visibility, shadow and displacement checks passed.")
+
+-- Same-target retry is opt-in and never overrides the hero's safety veto.
+bot.GetNearbyHeroes=empty
+bot.GetNearbyTowers=empty
+bot.GetAbilityPoints=zero
+bot.GetAbilityByName=no
+bot.GetItemInSlot=no
+bot.IsDisarmed=no
+hp,alive=100,true
+local original,replacement=unit(),unit()
+local lifeLeft=40
+original.GetHealth=function() return lifeLeft end
+original.GetActualIncomingDamage=function() return 55 end
+original.IsAttackImmune=no
+replacement.GetHealth=function() return 10 end
+replacement.GetActualIncomingDamage=function() return 55 end
+replacement.IsAttackImmune=no
+local reach=150
+GetUnitToUnitDistance=function() return reach end
+GetUnitToLocationDistance=function() return 300 end
+local function trial(mode,reason,used,mutate,t)
+    t=t or 100
+    hp,reach,lifeLeft=100,150,40
+    original.CanBeSeen=yes
+    original.IsAttackImmune=no
+    original.IsNull=no
+    bot.IsDisarmed=no
+    local swap=false
+    bot.GetNearbyLaneCreeps=function(_,_,opp)
+        if not opp then return {} end
+        if swap then return {replacement,original} end
+        return {original}
+    end
+    package.loaded["mock/axe_options"]={laneTest=mode}
+    dofile("bots/axe/bot_axe.lua")
+    history,attacks={},{}
+    local req=step(t)
+    req.reply("last")
+    swap=true
+    if mutate then mutate() end
+    step(t+0.2)
+    if reason then
+        assert(logged("MIND_LAST test 1 1 "..reason.." "..(used and "1" or "0")))
+    else
+        for _,msg in ipairs(history) do assert(not msg:match("^MIND_LAST ")) end
+    end
+    if used then
+        assert(#attacks==1 and attacks[1]==original and logged("AXE_OUT test 1 1 last sent"))
+    else assert(#attacks==0) end
+end
+trial(nil,nil,false)
+trial("baseline","ready",false)
+trial("finish","ready",true)
+trial("finish","far",false,function() reach=151 end)
+trial("finish","health",false,function() lifeLeft=65 end)
+trial("finish","invalid",false,function() original.CanBeSeen=no end)
+trial("finish","invalid",false,function() original.IsAttackImmune=yes end)
+trial("finish","invalid",false,function() bot.IsDisarmed=yes end)
+trial("finish","gone",false,function() original.IsNull=yes end)
+trial("finish",nil,false,function() hp=18 end)
+trial("finish",nil,false,nil,899.9)
+print("Axe lane window and same-target last-hit checks passed.")

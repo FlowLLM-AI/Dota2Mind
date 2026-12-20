@@ -1,4 +1,4 @@
-"""Run or re-audit a bounded, serial Axe route screen. Nothing promotes automatically."""
+"""Run or re-audit a bounded, serial Axe route or lane screen. Nothing promotes automatically."""
 
 import argparse
 import fcntl
@@ -13,11 +13,28 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from probe import axe_report, axe_routes, match  # noqa: E402
+from probe import axe_lane, axe_report, axe_routes, match  # noqa: E402
 from probe.axe_report import require  # noqa: E402
 
 BASE = ["--axe", "--full", "--growth", "--guard", "--timescale", "32"]
 RULES = "axe-route-v1"
+LANE = "axe-lane-v1"
+LANE_ARGS = ["--axe", "--growth", "--wave", "--guard", "--timescale", "32"]
+
+
+def schedule(schema, pairs):
+    require(isinstance(pairs, int) and pairs > 0, "pairs must be positive")
+    if schema == LANE:
+        require(pairs in (1, 2), "lane screen expects one or two pairs")
+        return ["baseline", "finish", "finish", "baseline"][: pairs * 2]
+    require(schema == RULES, "unknown screen")
+    return axe_routes.schedule(pairs)
+
+
+def compare(schema, rows, pairs):
+    if schema == LANE:
+        return axe_lane.compare(rows)
+    return axe_routes.compare(rows, pairs)
 
 
 def digest(path):
@@ -138,10 +155,12 @@ def preflight(base, tmp, history):
 
 
 def launch(base, batch, index, mode):
+    lane = mode in ("baseline", "finish")
+    args = [*LANE_ARGS, "--lane-test"] if lane else [*BASE, "--route"]
     log = batch / f"{index:02d}-{mode}.log"
     with log.open("x") as out:
         subprocess.run(
-            ["bash", HERE / "smoke.sh", *BASE, "--route", mode],
+            ["bash", HERE / "smoke.sh", *args, mode],
             cwd=ROOT,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -149,13 +168,22 @@ def launch(base, batch, index, mode):
         )
     (run,) = [Path(s[4:]) for s in log.read_text().splitlines() if s.startswith("run=")]
     require(
-        run.parent == base / "runs" and run.name.startswith("full-"),
+        run.parent == base / "runs"
+        and run.name.startswith("lane-" if lane else "full-"),
         "unexpected run directory",
     )
     return run
 
 
 def inspect(tool, folder, mode):
+    if mode in ("baseline", "finish"):
+        row = axe_lane.audit(tool, folder)
+        require(
+            row["arm"] == mode
+            and row == json.loads((folder / "lane.json").read_text()),
+            "lane evidence changed",
+        )
+        return row
     data = axe_report.report(tool, folder)
     saved = json.loads((folder / "axe.json").read_text())
     for obj in (data, saved):
@@ -167,17 +195,19 @@ def inspect(tool, folder, mode):
     return row
 
 
-def run(base, history, pairs):
+def run(base, history, pairs, schema=RULES):
+    arms = schedule(schema, pairs)
+    lane = schema == LANE
     batches = base / "axe-batches"
     batches.mkdir(exist_ok=True)
-    batch = Path(tempfile.mkdtemp(prefix="route-", dir=batches))
+    batch = Path(tempfile.mkdtemp(prefix="lane-" if lane else "route-", dir=batches))
     print("batch=" + str(batch), flush=True)
     plan = dict(
-        schema=RULES,
+        schema=schema,
         source=sources(),
         pairs=pairs,
-        arms=axe_routes.schedule(pairs),
-        args=BASE,
+        arms=arms,
+        args=LANE_ARGS if lane else BASE,
         history=history.name,
         limits=dict(cpu=8, concurrency=1),
     )
@@ -197,19 +227,17 @@ def run(base, history, pairs):
                 folder = launch(base, batch, i, mode)
                 row = inspect(tool, folder, mode)
                 require(
-                    row["scale"] == 32 and row["build"] == prior["build"],
+                    row["timescale" if lane else "scale"] == 32
+                    and row["build"] == prior["build"],
                     "changed game configuration",
                 )
                 state["matches"].append(row)
                 match.save(progress, state)
                 require(sources() == plan["source"], "sources changed during match")
-                print(
-                    f"run={folder.name} score={row['score']} routes={row['routes']['proposals']}",
-                    flush=True,
-                )
+                score = row["checkpoints"][-1] if lane else row["score"]
+                print(f"run={folder.name} score={score}", flush=True)
                 if i % 2 == 0:
-                    axe_routes.compare(state["matches"], i // 2)
-            result = axe_routes.compare(state["matches"], pairs)
+                    result = compare(schema, state["matches"], i // 2)
             result["plan_sha256"] = digest(batch / "plan.json")
             result["history_sha256"] = digest(batch / "history.json")
             match.save(batch / "report.json", result)
@@ -226,10 +254,10 @@ def audit(base, batch):
     plan = json.loads((batch / "plan.json").read_text())
     saved = json.loads((batch / "report.json").read_text())
     require(
-        plan["schema"] == RULES
-        and plan["args"] == BASE
+        plan["schema"] in (RULES, LANE)
+        and plan["args"] == (LANE_ARGS if plan["schema"] == LANE else BASE)
         and plan["source"] == sources()
-        and plan["arms"] == axe_routes.schedule(plan["pairs"]),
+        and plan["arms"] == schedule(plan["schema"], plan["pairs"]),
         "pipeline version or plan changed",
     )
     require(len(saved["matches"]) == len(plan["arms"]), "incomplete batch")
@@ -238,9 +266,10 @@ def audit(base, batch):
         tool = compile_tool(base, Path(tmp))
         for mode, row in zip(plan["arms"], saved["matches"]):
             name = row["run"]
-            require(Path(name).name == name and name.startswith("full-"), "bad run id")
+            prefix = "lane-" if plan["schema"] == LANE else "full-"
+            require(Path(name).name == name and name.startswith(prefix), "bad run id")
             rows.append(inspect(tool, base / "runs" / name, mode))
-    result = axe_routes.compare(rows, plan["pairs"])
+    result = compare(plan["schema"], rows, plan["pairs"])
     result["plan_sha256"] = digest(batch / "plan.json")
     result["history_sha256"] = digest(batch / "history.json")
     require(result == saved, "batch evidence changed")
@@ -250,10 +279,10 @@ def audit(base, batch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for op in ("check", "run"):
+    for op in ("check", "run", "lane"):
         p = sub.add_parser(op)
         p.add_argument("--history", type=Path, required=True)
-        if op == "run":
+        if op != "check":
             p.add_argument("--pairs", type=int, default=1)
     sub.add_parser("audit").add_argument("batch", type=Path)
     args = parser.parse_args()
@@ -273,7 +302,12 @@ def main():
                 return
         else:
             require(args.pairs > 0, "pairs must be positive")
-            result = run(base, args.history.resolve(), args.pairs)
+            result = run(
+                base,
+                args.history.resolve(),
+                args.pairs,
+                LANE if args.action == "lane" else RULES,
+            )
         print(json.dumps({k: v for k, v in result.items() if k != "matches"}, indent=2))
 
 

@@ -43,6 +43,19 @@ function M:creep(b,t,creeps,visible)
     return wanted,last,forecast
 end
 
+-- Recheck only the original lane creep, after the caller's safety vetoes.
+-- Never walk to a stale target or substitute another creep.
+function M.finish(b,u,visible)
+    if not u or u:IsNull() then return "gone" end
+    if not visible(u) or u:IsAttackImmune() or b:IsDisarmed() then return "invalid" end
+    if GetUnitToUnitDistance(b,u)>b:GetAttackRange() then return "far" end
+    local hp=u:GetHealth()
+    if hp<=0 or hp>u:GetActualIncomingDamage(b:GetAttackDamage(),DAMAGE_TYPE_PHYSICAL) then
+        return "health"
+    end
+    return "ready"
+end
+
 -- Select a wave already on our half. Never chase a distant advancing wave.
 function M.wave(b,home,creep)
     if creep then
