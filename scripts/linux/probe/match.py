@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 A = "antimage bane bristleback jakiro shadow_shaman".split()
 B = "kez lycan legion_commander mirana disruptor".split()
 ORDERS = {"regression": A + B, "swapped": B + A, "shadow": A[:2] + ["axe"] + A[3:] + B}
+ORDERS["axe"] = ORDERS["shadow"]
 SIDES = {2: "radiant", 3: "dire"}
 STATE = "S:Gamerules: entering state 'DOTA_GAMERULES_STATE_"
 SIGNOUT = re.compile(r"Match signout:\s+duration = \d+ \((\d+(?:\.\d+)?)\) Winning team = (-?\d+)")

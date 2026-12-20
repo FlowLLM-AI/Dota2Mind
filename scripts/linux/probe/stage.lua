@@ -7,13 +7,16 @@ local function read(path)
     return text
 end
 
-local function patch(file, transform)
+local function write(file, text)
     local path = root .. file
-    local text = transform(read(path))
     assert(load(text, "@" .. path, "t"))
     local f = assert(io.open(path, "wb"))
     assert(f:write(text))
     assert(f:close())
+end
+
+local function patch(file, transform)
+    write(file, transform(read(root .. file)))
 end
 
 local function replace(text, old, new, expected)
@@ -122,7 +125,7 @@ for _, file in ipairs({"mode_roam_generic.lua", "FunLib/override_generic/mode_la
     end)
 end
 
-if arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" or arg[1] == "shadow" then
+if arg[1] == "axe" or arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" or arg[1] == "shadow" then
     patch("hero_selection.lua", function(text)
         local draft = [=[
             local heroes = {
@@ -132,8 +135,21 @@ if arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" or arg[1] ==
             local finalPick = "npc_dota_hero_" .. assert(heroes[(id + OFFSET) % 10 + 1])
         ]=]
         local offset = arg[1] == "swapped" and "5" or "0"
-        if arg[1] == "api" or arg[1] == "shadow" then draft = replace(draft, '"bristleback"', '"axe"') end
+        if arg[1] == "axe" or arg[1] == "api" or arg[1] == "shadow" then draft = replace(draft, '"bristleback"', '"axe"') end
         return replace(text, "local finalPick = PickHeroForBotSlot(i, id)", replace(draft, "OFFSET", offset))
+    end)
+end
+
+if arg[1] == "axe" then
+    do
+        local code = read("/probe/observe.lua")
+        code = replace(code, "local tick = X.AbilityUsageThink", "")
+        code = replace(code, "function AbilityUsageThink()\n    tick()", "local function heartbeat()")
+        write("axe_heartbeat.lua", replace(code, "X.AbilityUsageThink = AbilityUsageThink",
+            "return {tick=heartbeat, log=record}"))
+    end
+    patch("../game/gameinit.lua", function(text)
+        return text .. "\n" .. read(root .. "events.lua")
     end)
 end
 

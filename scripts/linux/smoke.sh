@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -49,7 +49,7 @@ while (( $# )); do
             lineup=team
             hz=$2
             shift ;;
-        --regression|--swapped|--shadow|--api|--native|--actions|--dynamic|--damage|--blink|--duo|--tactics|--decision)
+        --regression|--swapped|--shadow|--axe|--api|--native|--actions|--dynamic|--damage|--blink|--duo|--tactics|--decision)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
         --full) mode=full ;;
@@ -65,7 +65,7 @@ done
 if [[ $grave == true && $lineup != damage ]]; then usage; fi
 if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
-if [[ $lineup == shadow && ( $mode != full || $profile != standard ) ]]; then usage; fi
+if [[ ( $lineup == axe || $lineup == shadow ) && ( $mode != full || $profile != standard ) ]]; then usage; fi
 isolated=no
 if [[ $lineup == team ]]; then scale=${scale:-2}; fi
 observe=no
@@ -157,6 +157,11 @@ if [[ $isolated == yes ]]; then
 else
     cp -a src/oha-cb814c6/bots "$d/vscripts/"
     cp -a src/oha-cb814c6/game/. "$d/vscripts/game/"
+    if [[ $lineup == axe ]]; then
+        cp "$here"/../../bots/axe/*.lua "$d/vscripts/bots/"
+        printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/axe_run.lua"
+        "$compiler" --edition=2021 -O "$here/../../crates/axe/src/main.rs" -o "$d/axe"
+    fi
     if [[ $lineup == shadow ]]; then
         cp "$here/probe/shadow.lua" "$d/vscripts/bots/mind_shadow.lua"
         # Pin the offline comparison before either team has seen the first tick.
@@ -237,7 +242,10 @@ fi
         else
             lua5.2 /probe/stage.lua "$LINEUP" "$MODE" "$PROFILE" || exit 1
             /case/echo >/case/echo.log 2>&1 &
-            if [[ $LINEUP == shadow ]]; then
+            if [[ $LINEUP == axe ]]; then
+                for f in /case/vscripts/bots/*axe*.lua; do luac5.2 -p "$f" || exit 1; done
+                /case/axe "$MATCH_ID" >/case/axe.log 2>&1 &
+            elif [[ $LINEUP == shadow ]]; then
                 luac5.2 -p /case/vscripts/bots/mind_shadow.lua || exit 1
                 /case/shadow --shadow-live >/case/shadow.log 2>&1 &
             fi
@@ -287,7 +295,9 @@ fi
         if [[ $rc != 124 ]]; then exit "$rc"; fi'
 if [[ $mode == full ]]; then
     python3 -IB "$here/probe/match.py" "$d"
-    if [[ $lineup == shadow ]]; then
+    if [[ $lineup == axe ]]; then
+        python3 -IB "$here/probe/axe_report.py" "$d/axe" "$d" --save
+    elif [[ $lineup == shadow ]]; then
         python3 -IB "$here/probe/shadow_report.py" "$d/shadow" "$d" --save
     fi
     exit 0
