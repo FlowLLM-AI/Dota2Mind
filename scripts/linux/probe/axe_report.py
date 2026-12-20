@@ -21,13 +21,32 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def audit(lines, run, replay):
+FEATURES = (
+    "hp_percent",
+    "enemies",
+    "allies",
+    "recovering",
+    "tower_risk",
+    "blade",
+    "call",
+    "hunger",
+    "last",
+    "fight",
+    "farm",
+    "push",
+)
+
+
+def audit(lines, run, replay, trace=None):
     inputs, receipts, casts = [], {}, {}
     score, status = None, []
     drops, sent, cancelled, cooldown = Counter(), Counter(), Counter(), Counter()
     life = seq = deaths = interrupted = 0
     previous, active, pending = -math.inf, False, False
     purchases, levels = [], []
+    emergency, shop_waits = Counter(), Counter()
+    first_ten = Counter()
+    times, discarded, equipment = [], {}, {}
     for line in lines:
         if not line.startswith("AXE_"):
             continue
@@ -60,6 +79,10 @@ def audit(lines, run, replay):
             )
             previous, seq, pending = float(t), int(number), True
             inputs.append(" ".join(fields[1:]))
+            times.append(previous)
+            if 0 <= previous < 600:
+                first_ten["inputs"] += 1
+                first_ten["at_most_30"] += int(int(values[0]) <= 30)
         elif event in ("AXE_OUT", "AXE_DROP", "AXE_CAST"):
             match_id, generation, number, choice, *result = fields
             require(
@@ -83,6 +106,7 @@ def audit(lines, run, replay):
             if event == "AXE_DROP":
                 require(not result and choice in ("invalid", "expired"), "unknown drop")
                 drops[choice] += 1
+                discarded[seq] = choice
                 continue
             (outcome,) = result
             require(
@@ -93,8 +117,21 @@ def audit(lines, run, replay):
             receipts[seq] = choice, outcome
             if outcome == "sent":
                 sent[choice] += 1
+                if 0 <= previous < 600:
+                    first_ten[choice] += 1
             else:
                 cancelled[outcome] += 1
+        elif event == "AXE_LOCAL":
+            generation, number, outcome = fields
+            require(
+                active
+                and int(generation) == life
+                and int(number) == seq
+                and not pending
+                and outcome in ("blocked", "missing", "sent"),
+                "invalid fallback",
+            )
+            emergency[outcome] += 1
         elif event == "AXE_STATUS":
             generation, number, t, level, hp, gold, points, inventory = fields
             require(
@@ -111,6 +148,8 @@ def audit(lines, run, replay):
                     equipped=inventory.split(",") if inventory != "-" else [],
                 )
             )
+            for item in status[-1]["equipped"]:
+                equipment.setdefault(item, float(t))
         elif event in ("AXE_LEVEL", "AXE_BUY"):
             require(active and int(fields[0]) == life, "misplaced progression")
             (purchases if event == "AXE_BUY" else levels).append(fields[1])
@@ -122,7 +161,10 @@ def audit(lines, run, replay):
             score = dict(
                 zip(("last_hits", "kills", "deaths", "assists"), map(int, fields))
             )
-        elif event != "AXE_SHOP_WAIT":
+        elif event == "AXE_SHOP_WAIT":
+            item, reason = fields
+            shop_waits[item + " " + reason] += 1
+        else:
             raise ValueError("unrecognized event: " + event)
     require(
         inputs and receipts and status and score is not None,
@@ -141,8 +183,28 @@ def audit(lines, run, replay):
         len(receipts) + sum(drops.values()) + interrupted + int(pending) == seq,
         "unaccounted request",
     )
+    example = None
+    if trace is not None:
+        require(1 <= trace <= seq, "unknown sequence")
+        _, generation, _, *values = inputs[trace - 1].split()
+        action, outcome = receipts.get(trace, (None, discarded.get(trace, "no_reply")))
+        example = dict(
+            seq=trace,
+            life=int(generation),
+            seconds=times[trace - 1],
+            observation=dict(zip(FEATURES, map(int, values))),
+            replay=predictions[trace - 1].split()[-1],
+            received=action,
+            receipt=outcome,
+            spell_evidence=casts.get(trace),
+        )
     return dict(
+        trace=example,
         observations=seq,
+        first_equipped=equipment,
+        first_ten=first_ten,
+        local_retreats=emergency,
+        shop_waits=shop_waits,
         verified=len(receipts),
         dropped=drops,
         interrupted_by_death=interrupted,
@@ -162,7 +224,24 @@ def audit(lines, run, replay):
     )
 
 
-def report(binary, folder):
+def check_shop(folder, game, result):
+    lua = folder / "vscripts/bots/axe_items.lua"
+    if not lua.exists():
+        return ["legacy_unchecked_shop"]
+    shop = json.loads((folder / "shop.json").read_text())
+    orders = shop["orders"]
+    expected = "return {" + ",".join(json.dumps(order) for order in orders) + "}\n"
+    require(
+        str(shop["build"]) == game["build"] and lua.read_text() == expected,
+        "shop mismatch",
+    )
+    purchases = result["purchases"]
+    require(orders[: len(purchases)] == purchases, "purchases deviate from plan")
+    result["shop"] = shop
+    return []
+
+
+def report(binary, folder, trace=None):
     game = match.summarize(folder, write=False)
     require(
         game["completed"] and game["lineup"] == "axe", "expected a completed Axe match"
@@ -183,8 +262,13 @@ def report(binary, folder):
         ).stdout.splitlines()
 
     with (folder / "stdout.log").open(errors="replace") as f:
-        result = audit(f, folder.name, replay)
-    warnings = []
+        result = audit(f, folder.name, replay, trace)
+    warnings = check_shop(folder, game, result)
+    if (
+        "item_recipe_blade_mail" in result["purchases"]
+        and "item_blade_mail" not in result["first_equipped"]
+    ):
+        warnings.append("blade_mail_not_observed")
     if not game["probe_ok"]:
         warnings.append("failed_game_probe")
     if result["observed_deaths"] != result["score"]["deaths"]:
@@ -204,13 +288,33 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Trusted Rust build from the project")
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--save", action="store_true")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--save", action="store_true")
+    output.add_argument(
+        "--seq", type=int, help="Show one decision after validating the full run"
+    )
     args = parser.parse_args()
     try:
-        data = report(args.binary.resolve(), args.folder)
+        data = report(args.binary.resolve(), args.folder, args.seq)
         if args.save:
             match.save(args.folder / "axe.json", data)
-        print(json.dumps(data, indent=2, sort_keys=True, allow_nan=False))
+        print(
+            json.dumps(
+                data
+                if args.seq is None
+                else dict(trace=data["trace"], warnings=data["warnings"]),
+                indent=2,
+                sort_keys=True,
+                allow_nan=False,
+            )
+        )
         sys.exit(int(bool(data["warnings"])))
-    except (OSError, ValueError, subprocess.SubprocessError, IndexError) as error:
+    except (
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+        IndexError,
+        KeyError,
+        TypeError,
+    ) as error:
         sys.exit(f"Axe audit failed: {error}")

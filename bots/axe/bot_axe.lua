@@ -5,10 +5,9 @@ local home = Vector(-7100, -6600, 0)
 local life, seq, alive, recovering = 0, 0, false, false
 local nextThink, nextShop, nextDelivery, nextRequest, busy = -1000,-1000,-1000,-1000,-1000
 local pending, casting
+local clearAfter = -1000
 local skills = {"axe_culling_blade", "axe_counter_helix", "axe_berserkers_call", "axe_battle_hunger"}
-local items = {"item_quelling_blade","item_ring_of_protection","item_gauntlets","item_circlet",
-    "item_recipe_bracer","item_boots","item_chainmail","item_blades_of_attack",
-    "item_broadsword","item_chainmail","item_recipe_blade_mail","item_blink"}
+local items = require(GetScriptDirectory() .. "/axe_items")
 local buy, statusAt = 1, -1000
 
 local function grow(b,t)
@@ -58,13 +57,33 @@ local function ready(b,a)
 end
 local function bit(v) return v and 1 or 0 end
 
-local function observe(b)
+-- Do not enter tower range behind a single dying creep. Wait for another
+-- wave, and leave a short gap before re-engaging after taking aggro.
+local function towerRisk(b,towers,t)
+    for _,tower in ipairs(towers) do
+        if tower and not tower:IsNull() and tower:CanBeSeen() and tower:IsAlive() then
+            local aggro = tower:GetAttackTarget()
+            if aggro==b then clearAfter=t+3 end
+            local cover, tanking = 0, false
+            for _,u in ipairs(b:GetNearbyLaneCreeps(1400,false) or {}) do
+                if visible(u) and GetUnitToUnitDistance(u,tower)<=tower:GetAttackRange() then
+                    cover = cover+1
+                    if u==aggro then tanking=true end
+                end
+            end
+            if not tanking or cover<2 then return true end
+        end
+    end
+    return t<clearAfter
+end
+
+local function observe(b,t)
     local hp = math.floor(100*b:GetHealth()/b:GetMaxHealth())
     recovering = hp<=30 or (recovering and hp<85)
     local heroes = b:GetNearbyHeroes(1150,true,BOT_MODE_NONE)
     local allies = b:GetNearbyHeroes(1150,false,BOT_MODE_NONE)
     local creeps = b:GetNearbyLaneCreeps(850,true)
-    local towers = b:GetNearbyTowers(900,true)
+    local towers = b:GetNearbyTowers(1050,true)
     if not heroes or not allies or not creeps or not towers then return end
     local h,d,n,support = nil,1200,0,0
     for _,u in ipairs(heroes) do
@@ -76,7 +95,7 @@ local function observe(b)
     end
     for _,u in ipairs(allies) do if u~=b and visible(u) then support=support+1 end end
     local tower = towers[1]
-    local danger = visible(tower) and tower:GetAttackTarget()==b
+    local danger = towerRisk(b,towers,t)
     local creep,low
     for _,u in ipairs(creeps) do
         if visible(u) and (not low or u:GetHealth()<low) then creep,low=u,u:GetHealth() end
@@ -124,17 +143,37 @@ local function move(b,name,t)
     local lane = t<900 and LANE_TOP or LANE_MID
     local pos = home
     if name=="lane" then pos=GetLaneFrontLocation(TEAM_RADIANT,lane,150)
-    elseif name=="back" then pos=GetLaneFrontLocation(TEAM_RADIANT,lane,-1100) end
+    elseif name=="back" then
+        -- A front measured from our furthest creep may lie beyond the tower.
+        -- Move toward our fountain instead of walking further into range.
+        pos=home
+    end
     if not pos then return "missing" end
     b:Action_MoveToLocation(pos)
     busy=t+0.32
     return "sent"
 end
 
+local function canAct(b)
+    return not (b:IsStunned() or b:IsChanneling() or b:IsUsingAbility() or b:IsCastingAbility())
+end
+
+local function fallback(b,t)
+    if not canAct(b) then return end
+    local hp=b:GetHealth()/b:GetMaxHealth()
+    local danger=hp<=0.30 or recovering or towerRisk(b,b:GetNearbyTowers(1050,true) or {},t)
+    if danger then
+        local state=move(b,"heal",t)
+        bridge.log("AXE_LOCAL "..life.." "..seq.." "..state)
+    end
+end
+
 local function execute(b,o,p,name,t)
     if not o then return "unavailable" end
-    if recovering and name~="heal" or o.data[5]==1 and name~="back" and name~="heal" then return "unsafe" end
-    if b:IsStunned() or b:IsChanneling() or b:IsUsingAbility() or b:IsCastingAbility() then return "blocked" end
+    if (recovering and name~="heal") or (o.data[5]==1 and name~="back" and name~="heal") then
+        return "unsafe"
+    end
+    if not canAct(b) then return "blocked" end
     if name=="heal" or name=="back" or name=="lane" then return move(b,name,t) end
     local u=o.target[name]
     if not u or u~=p.target[name] or not visible(u) then return "changed" end
@@ -164,6 +203,7 @@ function Think()
     end
     if not alive then
         alive,life,recovering=true,life+1,false
+        clearAfter,busy,nextRequest=t,t,t
         bridge.log("AXE_LIFE "..life.." "..seq)
     end
     if t<nextThink then return end
@@ -195,14 +235,13 @@ function Think()
         local name=p.reply and p.reply:match('^".+ ([a-z]+)"$')
         if not name or p.reply~='"'..p.key.." "..name..'"' or expired then
             bridge.log("AXE_DROP "..p.key.." "..(expired and "expired" or "invalid"))
-            if b:GetHealth()/b:GetMaxHealth()<=0.3 and not b:IsStunned() and not b:IsUsingAbility()
-                and not b:IsChanneling() and not b:IsCastingAbility() then move(b,"heal",t) end
+            fallback(b,t)
         else
-            local outcome=execute(b,observe(b),p,name,t)
+            local outcome=execute(b,observe(b,t),p,name,t)
             bridge.log("AXE_OUT "..p.key.." "..name.." "..outcome)
         end
     elseif t>=nextRequest then
-        local o=observe(b)
-        if o then request(o,t) end
+        local o=observe(b,t)
+        if o then request(o,t) else fallback(b,t) end
     end
 end

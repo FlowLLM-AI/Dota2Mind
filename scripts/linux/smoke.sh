@@ -181,6 +181,9 @@ if [[ $mode == full || $isolated == yes ]]; then
     awk '$1=="\"buildid\"" {gsub(/\"/,"",$2);print $2;exit}' game/steamapps/appmanifest_570.acf >"$d/build-id"
     grep -Eq '^[0-9]+$' "$d/build-id" || { echo "Missing Steam build ID." >&2; exit 1; }
 fi
+if [[ $lineup == axe ]]; then
+    python3 -B "$here/../metadata/axe_shop.py" game "$d"
+fi
 echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then

@@ -1,0 +1,60 @@
+import unittest
+
+from axe_shop import plan
+
+BUILD = [
+    ("phase_boots", ["boots", "chainmail", "blades_of_attack"]),
+    ("blade_mail", ["broadsword", "splintmail"]),
+]
+
+
+def fixture():
+    items = []
+    for goal, parts in BUILD:
+        for part in parts:
+            items.append(("item_" + part, [("ItemCost", "100")]))
+        ingredients = ";".join("item_" + p for p in parts).replace("boots", "boots*")
+        items.append(
+            (
+                "item_recipe_" + goal,
+                [
+                    ("ItemResult", "item_" + goal),
+                    ("ItemCost", "400" if goal == "blade_mail" else "0"),
+                    ("ItemRequirements", [("01", ingredients)]),
+                ],
+            )
+        )
+    return items
+
+
+class ShopTests(unittest.TestCase):
+    def test_only_buy_paid_recipe(self):
+        self.assertEqual(
+            plan(fixture(), BUILD),
+            [
+                "item_boots",
+                "item_chainmail",
+                "item_blades_of_attack",
+                "item_broadsword",
+                "item_splintmail",
+                "item_recipe_blade_mail",
+            ],
+        )
+
+    def test_old_blade_mail_cannot_start(self):
+        bad = [("blade_mail", ["broadsword", "chainmail"])]
+        with self.assertRaisesRegex(ValueError, "item_recipe_blade_mail"):
+            plan(fixture(), bad)
+
+    def test_missing_ambiguous_and_remote_ingredients(self):
+        cases = [fixture()[:-1], fixture() + fixture()[:1]]
+        remote = fixture()
+        remote[1][1].append(("SecretShop", "1"))
+        cases.append(remote)
+        for case in cases:
+            with self.assertRaises(ValueError):
+                plan(case, BUILD)
+
+
+if __name__ == "__main__":
+    unittest.main()
