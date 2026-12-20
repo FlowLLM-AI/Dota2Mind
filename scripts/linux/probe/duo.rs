@@ -1,6 +1,7 @@
 //! Single-match two-hero experiment. Only one active plan, no shared state across games.
 mod http;
 mod tactics;
+mod motion;
 use std::{env, io, net::TcpListener, thread, time::Duration};
 
 // Experimental intervention after scoring. All arms use the same observations.
@@ -24,6 +25,8 @@ struct Plan {
     last: [u32; 3],
     scoring: bool,
     arm: Option<Arm>,
+    version: Option<u8>,
+    sight: Option<motion::Sight>,
     support: bool,
     eta: Option<(u32, u32)>,
     held: Option<u32>,
@@ -50,7 +53,10 @@ impl Plan {
             if cd > 60000 || (player == 2 && cd != 0) { return None; }
             Some((time, cd))
         } else { None };
-        let rounds = if self.arm.is_some() { 5 } else { 3 };
+        let sight = if self.version.is_some() && player == 1 && observation.is_some() {
+            Some(motion::Sight::parse(&mut parts)?)
+        } else { None };
+        let rounds = if self.version.is_some() { 6 } else if self.arm.is_some() { 5 } else { 3 };
         if !(1..=2).contains(&player) || !(1..=rounds).contains(&id)
             || id < self.id || id > self.id + 1 || seq <= self.last[player]
             || !body.starts_with(&header) || parts.next().is_some() { return None; }
@@ -61,7 +67,7 @@ impl Plan {
         }
         if id != self.id {
             if event != "ready" { return None; }
-            *self = Plan { id, last: self.last, scoring: self.scoring, arm: self.arm, ..Plan::default() };
+            *self = Plan { id, last: self.last, scoring: self.scoring, arm: self.arm, version: self.version, ..Plan::default() };
         }
         self.last[player] = seq;
         if event == "cancel" { self.revoked = true; }
@@ -70,7 +76,10 @@ impl Plan {
         } else {
             match (player, event) {
                 (1, "ready") if self.scoring => {
-                    if observation?.0 >= self.eta.unwrap_or_default().0 { self.eta = observation; }
+                    if observation?.0 >= self.eta.unwrap_or_default().0 {
+                        self.eta = observation;
+                        self.sight = sight;
+                    }
                     "wait"
                 }
                 (2, "ready") if self.scoring => {
@@ -81,7 +90,13 @@ impl Plan {
                             let ready = cd.saturating_sub(now - sample);
                             let (action, trace) = tactics::decide(ready, self.held.is_none());
                             println!("score {id} {seq} {now} {sample} {cd} {trace}");
-                            let action = self.arm.map_or(action, |a| a.order(self.held.is_some()));
+                            let action = if let Some(version) = self.version {
+                                let (v2, detail) = self.sight?.decide(ready, now-sample, self.held.is_none());
+                                println!("motion {id} {seq} {detail}");
+                                if version == 2 { v2 } else { action }
+                            } else {
+                                self.arm.map_or(action, |a| a.order(self.held.is_some()))
+                            };
                             match action {
                                 "blink" => self.started = true,
                                 "hold" => self.held = Some(now),
@@ -110,19 +125,23 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
+    if run == "--motion-replay" { return motion::replay(); }
     if run == "--replay" { return tactics::replay(); }
     let scoring = env::args().nth(2).as_deref() == Some("--tactics");
     if run == "--build" { println!("{}", tactics::BUILD); return Ok(()); }
     if scoring { assert_eq!(env::args().nth(3).as_deref(), Some(tactics::BUILD)); }
     let listener = TcpListener::bind("127.0.0.1:4101")?;
+    let mut version = None;
     let arm = match env::args().nth(4).as_deref() {
+        Some("v1") if scoring => { version = Some(1); None }
+        Some("v2") if scoring => { version = Some(2); None }
         None | Some("") => None,
         Some("now") if scoring => Some(Arm::Now),
         Some("later") if scoring => Some(Arm::Later),
         Some("retreat") if scoring => Some(Arm::Retreat),
         _ => panic!("invalid comparison arm"),
     };
-    let mut plan = Plan { scoring, arm, ..Plan::default() };
+    let mut plan = Plan { scoring, arm, version, ..Plan::default() };
     println!("ready {run}");
     for socket in listener.incoming() {
         let stream = socket?;

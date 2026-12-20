@@ -1,13 +1,14 @@
 -- Private fixture. Only Axe and Bane communicate, through the match-local service.
 local cfg = require(GetScriptDirectory() .. "/run_id")
 local run, scoring = cfg.run, cfg.mode == "tactics"
-local rounds = cfg.compare and 5 or 3
+local rounds = cfg.motion and 6 or cfg.compare and 5 or 3
 local window = cfg.compare and 9 or 6
 local homes = {Vector(-1950,850,0), Vector(-2250,1350,0)}
 local back = Vector(-2410,700,0)
 local skills = {"bane_brain_sap", "axe_berserkers_call"}
 local inbox, seq, plan = {}, 0, 0
 local s = {}
+local samples = {}
 
 -- This isolated lineup creates no illusions. IsIllusion is restricted to allies.
 local function target()
@@ -15,6 +16,14 @@ local function target()
         if not u:IsNull() and u:CanBeSeen() and u:IsAlive() and u:GetPlayerID() == 6
             and u:GetUnitName() == "npc_dota_hero_lycan" then return u end
     end
+end
+
+-- Bane measures only its own distance to a visible Lycan. Never bridge a gap in sight.
+local function observe(b, t)
+    local u = target()
+    if not u then samples = {}; return end
+    while #samples > 0 and t-samples[1].t > 0.32 do table.remove(samples,1) end
+    samples[#samples+1] = {t=t, d=math.floor(GetUnitToUnitDistance(b,u)+0.5)}
 end
 
 local function log(event, n, value)
@@ -40,6 +49,13 @@ local function send(event)
         local b = GetBot()
         local cd = b:GetAbilityByName(skills[b:GetPlayerID()]):GetCooldownTimeRemaining()
         extra = string.format(",%d,%d", math.floor(DotaTime()*1000+0.5), math.ceil(cd*1000))
+        if cfg.motion and b:GetPlayerID() == 1 then
+            local first, last = samples[1], samples[#samples]
+            local range = math.floor(b:GetAbilityByName(skills[1]):GetCastRange())
+            local span = math.floor((last.t-first.t)*1000+0.5)
+            extra = extra .. string.format(",%d,%d,%d,%d", span, first.d, last.d, range)
+            print(string.format("MIND_SIGHT %d %d %d %d %d %d",plan,seq,span,first.d,last.d,range))
+        end
     end
     req:SetHTTPRequestRawPostBody("application/json", prefix .. '"' .. event .. '"' .. extra .. ']')
     req:Send(function(reply)
@@ -125,6 +141,7 @@ function Think()
     local b, t = GetBot(), DotaTime()
     if not b or b:IsIllusion() or not b:IsAlive() then return end
     local id = b:GetPlayerID()
+    if cfg.motion and id == 6 then return end
     if id == 6 then
         if not b:HasModifier("modifier_axe_berserkers_call") then
             local point = Vector(-1600,1030,0)
@@ -140,6 +157,7 @@ function Think()
         if q:GetLevel() == 0 then b:ActionImmediate_LevelAbility(skills[id]) end
         return
     end
+    if cfg.motion and id == 1 then observe(b,t) end
     if t < 2 then return end
     local trial = math.min(rounds, math.floor((t-2)/25)+1)
     local elapsed = t - (trial-1)*25 - 2
@@ -155,7 +173,13 @@ function Think()
         return
     end
     local u = target()
-    if not u then stop("lost") end
+    if not u then stop("lost")
+    elseif cfg.release and id == 2 and s.hit and not u:HasModifier("modifier_axe_berserkers_call") then
+        stop("released")
+    elseif cfg.motion and elapsed >= 5.6 then stop("window")
+    elseif cfg.motion and id == 1 and not s.cast and GetUnitToUnitDistance(b,u) > q:GetCastRange() then
+        stop("range")
+    end
     consume(b,id,q,u)
     inbox = {}
     for _, p in pairs(s.pending) do
@@ -181,6 +205,7 @@ function Think()
                 send("hit")
             elseif not scoring and s.hit and plan == 2 and not s.pending.status then send("status") end
         elseif scoring and not taunt and not s.cast and not s.pending.ready
+            and (not cfg.motion or t-samples[1].t >= 0.20)
             and (not s.readyTime or t - s.readyTime >= 0.10)
             and GetUnitToUnitDistance(b,u) <= q:GetCastRange()
             and not b:IsSilenced() and not b:IsStunned() and not u:IsInvulnerable()

@@ -292,6 +292,43 @@ python3 -IB scripts/linux/probe/compare.py run --timescale 8
 
 `MIND_BASE` 记录三名英雄每轮的起始坐标、生命和魔法。`MIND_TRY`、`MIND_LOCK`、`MIND_AWAY` 分别记录尝试离开、控制开始或结束、实际移走。`MIND_HURT` 记录服务器伤害事件，末列是伤害发生当时的嘲讽标记。`MIND_CLOSE` 记录该轮事件总数。报告会拒绝缺组、初始状态不一致、评分无法回放、动作不符、缺少伤害事件或撤退未完成的批次。重复测试时保留完整批次，避免从不同局中挑选对自己有利的分支。
 
+<a id="motion"></a>
+
+### 移动目标的 V1 / V2 配对测试
+
+在构建 `27523821` 的 Linux 主机项目根目录运行。依赖与 `--tactics` 相同。每条命令并发启动两个隔离实例，每局最多 4 CPU 和 6 GiB。每个版本执行六轮，结束后自动重算两套评分并核对配对条件。
+
+```bash
+python3 -IB scripts/linux/probe/motion.py run --timescale 4
+python3 -IB scripts/linux/probe/motion.py run --timescale 8
+# 对两版同时启用嘲讽结束后立即撤退
+python3 -IB scripts/linux/probe/motion.py run --timescale 4 --exit-after-call
+python3 -IB scripts/linux/probe/motion.py run --timescale 8 --exit-after-call
+```
+
+`--motion v1` 和 `--motion v2` 都运行同一份 Rust 程序。每次记录两种建议，仅执行指定版本。沿用双英雄测试的 `tactics.log` 和 `stdout.log`。每场的 `arm` 文件记录实际版本。默认在第 5.6 个游戏秒发出撤退指令，失去目标等情况可提前中止。启用 `--exit-after-call` 后，跳吼成功的斧王在首次确认目标不再受控时立即后撤，运行目录中会有 `exit-after-call` 标记。保留启动器输出的原始运行目录，按 V1、V2 的顺序传给报告。
+
+- `MIND_SIGHT` 由祸乱之源记录计划、请求序号、可见观测跨度（游戏毫秒）、起始距离、当前距离和蚀脑范围。`MIND_LEVEL` 是服务器记录的各英雄起始等级，不作为决策输入。
+- `motion` 行依次是计划、斧王序号、折算后的剩余冷却、观测年龄、能否等待、上述四个距离观测字段、立即跳的命中样本数与总分、等待的命中样本数与总分、V2 选择。已经等过时用两个短横线标记等待不可选。
+- 每个版本的结果依次是执行动作、控制期伤害、总伤害、斧王承伤、控制期伤害减承伤、控制结束后斧王承伤。`hold` 表示等待后取消，`hold+blink` 表示重新评分后跳刀。单场通过只表示轨迹有效，两场配对通过才可比较。
+
+以下命令只重放旧日志。`v1`、`v2` 为同批次的两个目录。可选环境变量 `CALIBRATION_RUNS` 按 [02 中三组对照表](../../docs/02-architecture.md#compare)的顺序，用冒号分隔四个“立即跳”目录，供单测复核标定数据。
+
+```bash
+(
+  set -e
+  p=scripts/linux/probe
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/motion.py" report "$tmp/trial" "$v1" "$v2"
+  TACTICS_BIN="$tmp/trial" MOTION_RUNS="$v1:$v2" python3 -B "$p/test_motion.py"
+)
+```
+
+[评分依据与实测限制](../../docs/02-architecture.md#motion)
+
 <a id="team"></a>
 
 ### 十人同时上报与多核基准

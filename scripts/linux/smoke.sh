@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--compare now|later|retreat|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -12,8 +12,17 @@ mode=smoke
 profile=standard
 scale=
 arm=
+motion=false
+release=false
 while (( $# )); do
     case "$1" in
+        --exit-after-call) release=true ;;
+        --motion)
+            [[ $lineup == normal && ${2:-} =~ ^v[12]$ ]] || usage
+            lineup=tactics
+            arm=$2
+            motion=true
+            shift ;;
         --compare)
             [[ $lineup == normal && ${2:-} =~ ^(now|later|retreat)$ ]] || usage
             lineup=tactics
@@ -37,6 +46,7 @@ while (( $# )); do
     esac
     shift
 done
+if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
 isolated=no
 if [[ $lineup == team ]]; then scale=${scale:-2}; fi
@@ -84,8 +94,10 @@ if [[ $isolated == yes ]]; then
             setup=compare_setup
             echo "$arm" > "$d/arm"
         fi
-        printf 'return {run="%s", mode="%s", compare=%s}\n' "${d##*/}" "$lineup" "$([[ -n $arm ]] && echo true || echo false)" > "$d/vscripts/bots/run_id.lua"
+        if [[ $release == true ]]; then echo yes > "$d/exit-after-call"; fi
+        printf 'return {run="%s", mode="%s", motion=%s, release=%s, compare=%s}\n' "${d##*/}" "$lineup" "$motion" "$release" "$([[ -n $arm ]] && echo true || echo false)" > "$d/vscripts/bots/run_id.lua"
         printf '\nlocal D2MScoring = %s\n' "$([[ $lineup == tactics ]] && echo true || echo false)" >> "$d/vscripts/game/gameinit.lua"
+        printf 'local D2MMotion = %s\n' "$motion" >> "$d/vscripts/game/gameinit.lua"
         cat "$here/probe/blink_setup.lua" "$here/probe/$setup.lua" >> "$d/vscripts/game/gameinit.lua"
     elif [[ $lineup == actions ]]; then
         cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
@@ -202,7 +214,9 @@ if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"
 fi
 if [[ $isolated == yes ]]; then
-    if [[ -n $arm ]]; then
+    if [[ $motion == true ]]; then
+        python3 -IB "$here/probe/motion.py" check "$d/tactics" "$d" | tee "$d/summary.txt"
+    elif [[ -n $arm ]]; then
         python3 -IB "$here/probe/compare.py" check "$d/tactics" "$d" | tee "$d/summary.txt"
     elif [[ $lineup == tactics ]]; then
         python3 -IB "$here/probe/tactics_report.py" "$d/tactics" "$d" | tee "$d/summary.txt"

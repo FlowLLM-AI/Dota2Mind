@@ -3,6 +3,10 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
     D2MCompare = true
     -- Brain Sap remaining cooldown at start, first escape attempt (game seconds).
     local cases = {{0,1.1}, {2.3,4.5}, {2.3,1.1}, {4.5,4.5}, {1.85,1.1}}
+    -- Motion cases specify initial cooldown and an optional walking destination.
+    if D2MMotion then
+        cases = {{0.4, -1100}, {1.80, -1100}, {2.25}, {3.75}, {2.25, -1460}, {2.25, -1100}}
+    end
     local units, active, events, locked = nil, 0, 0, false
     local function clock() return GameRules:GetDOTATime(false, false) end
     local function controlled() return units[6]:HasModifier("modifier_axe_berserkers_call") end
@@ -17,6 +21,7 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
             local t = clock()
             local t0 = 2 + (i-1)*25
             if phase == "reset" and t >= t0-1 then
+                if D2MMotion then homes[6] = Vector(cases[i][2] and -1900 or -1600,1030,0) end
                 for id, u in pairs(units) do
                     u:Stop()
                     FindClearSpaceForUnit(u, homes[id], true)
@@ -28,9 +33,19 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
                 sap:EndCooldown()
                 if cases[i][1] > 0 then sap:StartCooldown(cases[i][1] + t0 - t) end
                 phase = "armed"
+                if D2MMotion and cases[i][2] then
+                    units[6]:MoveToPosition(Vector(cases[i][2],1030,0))
+                    phase = "walk"
+                end
+            elseif phase == "walk" and t >= t0-0.50 then
+                -- Align the moving start before the entire 320 ms observation window.
+                local u = units[6]
+                u:SetAbsOrigin(Vector(-1770,1030,u:GetAbsOrigin().z))
+                phase = "armed"
             elseif phase == "armed" and t >= t0 then
-                active, phase, events = i, "waiting", 0
+                active, phase, events = i, D2MMotion and "moving" or "waiting", 0
                 for id, u in pairs(units) do
+                    if D2MMotion then print(string.format("MIND_LEVEL %d %d %d", i, id, u:GetLevel())) end
                     local p = u:GetAbsOrigin()
                     print(string.format("MIND_BASE %d %.3f %d %.1f %.1f %d %.1f",i,t,id,p.x,p.y,u:GetHealth(),u:GetMana()))
                 end
@@ -47,8 +62,16 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
                 print(string.format("MIND_AWAY %d %.3f",i,t))
                 phase = "gone"
             end
+            if phase == "moving" and t >= t0+5.6 then
+                units[6]:Stop()
+                phase = "gone"
+            end
             if phase == "gone" and t >= t0+9 then
                 print(string.format("MIND_CLOSE %d %.3f %d",i,t,events))
+                if D2MMotion then
+                    -- Park the opponent away from lane XP between observations.
+                    FindClearSpaceForUnit(units[6], Vector(6000,6000,0), true)
+                end
                 active, i, phase = 0, i+1, "reset"
                 if i > #cases then return nil end
             end
