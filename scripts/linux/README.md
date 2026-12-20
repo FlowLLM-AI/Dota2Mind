@@ -155,6 +155,21 @@ python3 -B scripts/linux/probe/test_actions.py  # 离线测试
 
 [验收脚本](probe/actions_report.py)检查 19 个场景的轨迹、前摇、效果与冷却，拒绝缺少记录、脚本异常、引擎拒单或结果与[当前基线](../../docs/01-bot-api.md#actions)不符的日志。报告中 `before/after` 是队列快照，`path` 是依次进入各目标点 110 范围的记录，`quiet` 表示观察期内未看到吼的护甲和冷却，`fired` 未验证命中敌人。版本升级后先复核原始日志，再决定是否更新预期。
 
+### 实际跳刀、嘲讽与回调冲突
+
+```bash
+bash scripts/linux/smoke.sh --blink --timescale 16
+# run 设为上方命令打印的运行目录
+python3 -I scripts/linux/probe/blink_report.py "$run/stdout.log"
+python3 -B scripts/linux/probe/test_blink.py  # 离线测试
+```
+
+依赖与 `--native` 相同。只用于无外网的独立测试局，不与其他阵容、`--full` 或 `--aggressive` 组合。在本局的 `gameinit.lua` 副本末尾追加[场景初始化](probe/blink_setup.lua)，开局一次性给斧王跳刀并放置双方英雄。原安装文件保持只读。技能、物品和游走模式通过[同一份英雄状态](probe/blink/blink_trial.lua)协调。测试不依赖 Steam 登录、OpenHyperAI 和 Rust，不能用来评估胜率。
+
+每行 `MIND_B` 依次为计划编号、场景、回调来源、事件、游戏秒、斧王 x 和 y、狼人与斧王的当前距离（不可见或未找到记为 -1）、跳刀和吼的剩余冷却秒数、吼的前摇、自身护甲效果、狼人嘲讽、队列长度、附近列表是否包含狼人、吼的半径。
+
+[报告](probe/blink_report.py)要求六个场景均符合[预期轨迹](../../docs/01-bot-api.md#blink)。`near_lag` 是落地后附近列表首次返回狼人的游戏秒差，`-` 表示没有跳，`missing` 表示未观测到。`hit` 表示同时观察到嘲讽和施法效果。`unsafe` 是故意绕过保护的对照，预期观察到旧吼命中、未撤离。缺场景、脚本异常、越权读取、引擎拒单或超时未完成都无法通过。启动器看到 `MIND_BLINK_END` 后终止本局进程，上限 135 秒。
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。
