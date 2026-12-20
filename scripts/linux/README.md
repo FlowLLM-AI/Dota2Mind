@@ -122,6 +122,24 @@ awk -v lineup="$(cat "$run/lineup")" -f scripts/linux/probe/verify.awk "$run/std
 - 结果以逗号分隔，数字为玩家 ID，后缀 `i` 表示无敌。`-` 表示空表，`nil` 表示没有取得表，`null`、`hidden`、`dead` 分别表示失效、不可见、死亡。
 - `MIND_AXE` 依次记录玩家 ID、游戏秒、吼的等级、半径、能否施放和剩余冷却秒数。没有观测到已学会的吼或可见敌人、原函数与同名方法在本次查询中不一致、回调序号未对齐，均无法通过该测试。J 层主动筛选的差异单独统计。
 
+### 不加载 OpenHyperAI 的原生查询对照
+
+完成第 2 节游戏安装后即可运行，需要宿主机 Python 3.6 以上。无需 OpenHyperAI 快照和 Rust。每条命令新开一场限时 135 秒的测试，不能与其他阵容、`--full` 或 `--aggressive` 组合。
+
+```bash
+bash scripts/linux/smoke.sh --native --timescale 32
+bash scripts/linux/smoke.sh --native --timescale 4
+# 将 run 设为启动时打印的目录，可以重复分析已有日志
+python3 -I scripts/linux/probe/native_report.py "$run/stdout.log"
+python3 -B scripts/linux/probe/test_native.py  # 离线测试统计逻辑
+```
+
+保留安装包原有的 `game` 脚本。只向空的 `bots` 目录放入[选人](probe/native/hero_selection.lua)和[采样](probe/native/ability_item_usage_generic.lua)两个文件。阵容与 `--api` 一致。占用 `BuybackUsageThink` 做只读采样会替代默认买活行为，勿用于胜率比较。此模式不启动 HTTP 回显。
+
+每行 `MIND_NATIVE` 依次为阵营、玩家、英雄、序号、游戏秒、观察者 x 和 y、死后首次存活标记、1200、1599、1600、重复 1200 的结果。奇数序号从小到大查，偶数从大到小查，最后均重查 1200。结果保留原序，每项为 `玩家:接口距离:x:y` 或 `hidden`、`null`、`dead`，空表记为 `-`。1600 只测边界。
+
+[报告](probe/native_report.py)核对开局、十人阵容、序号和数据格式。要求每人至少两次采样，两个查询方向都出现可比较的多个目标。脚本报错、越权、视野警告或查询失败导致验收失败。拒单、超距、排序和重复查询差异单独统计，详见 [01 原生实测](../../docs/01-bot-api.md#native-check)。`summary.txt` 中的计数均按查询统计，不能按敌方人数解读。
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。
