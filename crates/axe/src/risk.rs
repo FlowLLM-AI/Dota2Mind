@@ -4,6 +4,7 @@ use super::combat;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 
+pub const MAX_THREADS: u32 = 8;
 pub const CASES: u32 = 16 * 16 * 8 * 8;
 
 #[derive(Clone, Copy, Debug)]
@@ -60,7 +61,7 @@ pub struct Pool(Vec<Worker>);
 
 impl Pool {
     pub fn new(threads: u32) -> Self {
-        assert!((1..=4).contains(&threads));
+        assert!((1..=MAX_THREADS).contains(&threads));
         let mut workers = Vec::new();
         for shard in 1..threads {
             let (send, jobs) = mpsc::sync_channel(1);
@@ -116,7 +117,7 @@ mod tests {
 
     #[test]
     fn every_partition_matches_single_thread_including_uneven_thirds() {
-        let mut pools: Vec<_> = (1..=4).map(Pool::new).collect();
+        let mut pools: Vec<_> = (1..=MAX_THREADS).map(Pool::new).collect();
         for hp in [990, 750, 620, 440, 200] {
             for distance in [50, 540, 1120] {
                 let t = Threat { hp, distance, ..threat() };

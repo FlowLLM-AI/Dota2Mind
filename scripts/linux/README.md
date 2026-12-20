@@ -583,12 +583,14 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 按前文设置 `DOTA2_HOME`，准备好游戏、OpenHyperAI、Rust 编译器和 Python 3.10+。以下命令会启动一场本地 5v5。天辉 2 号交给 Dota2Mind，其余九人使用固定的 OpenHyperAI 副本。同一局不能再选 `--aggressive`、`--shadow`、`--regression` 或其他阵容。
 
 ```bash
-bash scripts/linux/smoke.sh --axe --full --threads 2 --timescale 32
+bash scripts/linux/smoke.sh --axe --full --timescale 32
 ```
 
 把 `--wave` 加到 `--axe --full` 命令可试验[就近收兵](../../docs/experiments/axe-multicore.md)。该开关只允许用于斧王完整局。默认使用第二轮策略，旧版、第二轮与兵线版均能用同一个程序离线重放。
 
-`--threads` 可选 1–4，默认 2，含参与计算的主线程。1 用于串行对照。总容器仍限 4 CPU，游戏、回显和 Rust 共享。运行多个实例前先核对整体负载。每局 `threads` 记录本次预算，`axe.log` 保存每个请求的决定、风险计数和决策耗时。`axe.json` 里 `cpu.risk_us` 是 Rust 推演的微秒分位数，`wall_ms` 与 `game_ms` 分别是 Lua 从发出到读取回复的现实毫秒与游戏毫秒。
+默认 `--threads auto`。启动时 Rust 在宿主机和容器内分别调用 `available_parallelism()`，对可用逻辑 CPU 数取较小值，最多 8 个，含参与计算的主线程。探测失败时使用 1。可以显式传入 `--threads 1` 到 `--threads 8`，超过可用量会拒绝启动。手动设定只影响 Rust，Docker 按宿主机可用量分配最多 8 个 CPU 的时间配额，游戏、回显和 Rust 共享。限额按单局计算，多局同时运行时会叠加。
+
+每局 `cpu-limit`、`threads-requested`、`threads` 分别记录容器配额、请求值和实际计算线程数。`axe.log` 保存每个请求的决定、风险计数和决策耗时。`axe.json` 里 `cpu.risk_us` 是 Rust 推演的微秒分位数，`wall_ms` 与 `game_ms` 分别是 Lua 从发出到读取回复的现实毫秒与游戏毫秒。
 
 先保存启动时的 `run=...`。本局目录下的 `shop.json` 记录开局配方，`stdout.log` 中的 `AXE_STATUS` 记录约每 15 游戏秒一次的等级、生命、金钱、剩余技能点及六格装备。`result.json` 由胜负采集器生成，`axe.json` 在赛后由 Rust 重算，口径见[实战记录](../../docs/experiments/axe-multicore.md)。两份报告分开，复盘失败仍保留赛果。检查 `warnings`、`dropped`、`cancelled` 和 `spells_unconfirmed`。
 
@@ -608,7 +610,7 @@ bash scripts/linux/smoke.sh --axe --full --threads 2 --timescale 32
 )
 ```
 
-**比较多核速度。** 用新版已完赛的目录，运行时不会开局。基准读取同一批输入做四轮，单独比较确实进行了推演的请求。它要求每个线程档位的动作和两项风险计数逐行一致。原版十二字段日志只能用上面的回放命令复核。
+**比较多核速度。** 用新版已完赛的目录，运行时不会开局。基准从 1 线程测到本机自动上限，每档四轮，单独比较确实进行了推演的请求。它要求每个线程档位的动作和两项风险计数逐行一致。原版十二字段日志只能用上面的回放命令复核。
 
 ```bash
 (
@@ -626,7 +628,7 @@ bash scripts/linux/smoke.sh --axe --full --threads 2 --timescale 32
 **单独验证装备与斩杀。** 下列命令会启动隔离测试局，预设站位、技能、装备和目标生命。检查服务器观察到的实际嘲讽、刃甲反弹状态和淘汰之刃伤害。这个模式不接受 `--full`，不计入自然胜负。
 
 ```bash
-bash scripts/linux/smoke.sh --axe-drill --threads 2 --timescale 8
+bash scripts/linux/smoke.sh --axe-drill --timescale 8
 ```
 
 **无需安装游戏的回归测试。** 在仓库根目录使用 Python、Lua 5.1 或 5.2 和 Rust 1.65+。

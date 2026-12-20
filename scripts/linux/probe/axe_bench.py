@@ -32,10 +32,12 @@ def measure(binary, folder):
     )
     data = "\n".join(rows) + "\n"
     reference = None
-    samples = {n: [] for n in range(1, 5)}
+    limit = int(subprocess.check_output([str(binary), "--auto-threads"], text=True))
+    require(1 <= limit <= 8, "invalid CPU budget")
+    samples = {n: [] for n in range(1, limit + 1)}
     for trial in range(4):
-        for i in range(4):
-            n = 1 + ((trial + i) % 4)
+        for i in range(limit):
+            n = 1 + ((trial + i) % limit)
             raw = subprocess.run(
                 [str(binary), folder.name, "--scores", str(n)],
                 input=data,
@@ -64,6 +66,7 @@ def measure(binary, folder):
         run=folder.name,
         observations=len(rows),
         risk_searches=len(times),
+        auto_threads=limit,
         warmup=20,
         repeats=4,
         identical=True,

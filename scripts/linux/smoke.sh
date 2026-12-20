@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--threads 1..4]|--axe-drill|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--threads auto|1..8]|--axe-drill|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -25,7 +25,7 @@ while (( $# )); do
             [[ $lineup == normal ]] || usage
             lineup=axe_drill ;;
         --threads)
-            [[ -z $threads && ${2:-} =~ ^[1-4]$ ]] || usage
+            [[ -z $threads && ${2:-} =~ ^(auto|[1-8])$ ]] || usage
             threads=$2
             shift ;;
         --grave) grave=true ;;
@@ -197,11 +197,18 @@ if [[ $mode == full || $isolated == yes ]]; then
     awk '$1=="\"buildid\"" {gsub(/\"/,"",$2);print $2;exit}' game/steamapps/appmanifest_570.acf >"$d/build-id"
     grep -Eq '^[0-9]+$' "$d/build-id" || { echo "Missing Steam build ID." >&2; exit 1; }
 fi
+cpu_limit=4
 if [[ $lineup == axe || $lineup == axe_drill ]]; then
     cp "$here"/../../bots/axe/*.lua "$d/vscripts/bots/"
     printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/axe_run.lua"
     "$compiler" --edition=2021 -O "$here/../../crates/axe/src/main.rs" -o "$d/axe"
-    echo "${threads:-2}" > "$d/threads"
+    cpu_limit=$("$d/axe" --auto-threads)
+    if [[ ${threads:-auto} != auto && $threads -gt $cpu_limit ]]; then
+        echo "Requested $threads threads, but only $cpu_limit available." >&2
+        exit 2
+    fi
+    echo "${threads:-auto}" > "$d/threads-requested"
+    echo "$cpu_limit" > "$d/cpu-limit"
     echo "return {enabled=$wave}" > "$d/vscripts/bots/axe_wave.lua"
 fi
 if [[ $lineup == axe ]]; then
@@ -240,12 +247,26 @@ if [[ $lineup == decision || $lineup == duo || $lineup == tactics || $observe ==
 fi
 # shellcheck disable=SC2016
 "${runner[@]}" run --pull=never --rm --name "d2m-${d##*/}" --network none --init \
-    --cpus 4 --memory=6g --pids-limit 512 --ulimit core=0 --cap-drop ALL --security-opt=no-new-privileges \
+    --cpus "$cpu_limit" --memory=6g --pids-limit 512 --ulimit core=0 --cap-drop ALL --security-opt=no-new-privileges \
     -v "$base/game/game:/dota/game:ro" -v "$d:/case" -v "$d/vscripts:/dota/game/dota/scripts/vscripts:ro" \
     -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" -e "MODE=$mode" -e "PROFILE=$profile" \
     -e "EXPERIMENT=$experiment" -e "OBSERVE=$observe" -e "ARM=$arm" -e "ISOLATED=$isolated" -e "MATCH_ID=${d##*/}" \
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
+        if [[ $LINEUP == axe || $LINEUP == axe_drill ]]; then
+            available=$(/case/axe --auto-threads) || exit 1
+            requested=$(cat /case/threads-requested) || exit 1
+            limit=$(cat /case/cpu-limit) || exit 1
+            if (( available > limit )); then available=$limit; fi
+            count=$requested
+            if [[ $count == auto ]]; then count=$available; fi
+            if (( count > available )); then
+                echo "Requested $count threads, but only $available available in container." >&2
+                exit 2
+            fi
+            echo "$count" > /case/threads
+            echo "Axe CPU limit=$limit requested=$requested threads=$count"
+        fi
         if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi

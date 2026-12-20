@@ -1,9 +1,11 @@
 """Adversarial checks for the multi-core trace, spell chain and runtime evidence."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from probe.axe_drill_report import check
-from probe.axe_report import audit, check_cpu
+from probe.axe_report import audit, check_cpu, thread_config
 
 
 def blink():
@@ -25,6 +27,22 @@ def replay(_):
 
 
 class CpuAuditTests(unittest.TestCase):
+    def test_auto_budget_and_legacy_records(self):
+        with TemporaryDirectory() as root:
+            folder = Path(root)
+            (folder / "threads").write_text("3")
+            self.assertEqual(thread_config(folder), (3, "legacy", 4))
+            (folder / "threads-requested").write_text("auto")
+            (folder / "cpu-limit").write_text("8")
+            self.assertEqual(thread_config(folder), (3, "auto", 8))
+            (folder / "threads").write_text("8")
+            self.assertEqual(thread_config(folder), (8, "auto", 8))
+            (folder / "threads-requested").write_text("4")
+            with self.assertRaises(ValueError):
+                thread_config(folder)
+            with self.assertRaises(ValueError):
+                check_cpu(["AXE_POOL test 9 16384"], "test", 9, [], set())
+
     def test_live_results_require_identical_scores_and_identity(self):
         scores = ["test 1 1 blink 1 1240 38 36100"]
         logs = ["AXE_POOL test 2 16384", "AXE_CPU test 1 1 blink 1 1240 38 23000"]

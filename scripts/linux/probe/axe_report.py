@@ -68,11 +68,27 @@ def percentiles(values):
     }
 
 
+def thread_config(folder):
+    threads = int((folder / "threads").read_text())
+    requested = folder / "threads-requested"
+    limit = folder / "cpu-limit"
+    if not requested.exists() and not limit.exists():
+        require(1 <= threads <= 4, "invalid legacy thread count")
+        return threads, "legacy", 4
+    mode = requested.read_text().strip()
+    cap = int(limit.read_text())
+    require(
+        1 <= threads <= cap <= 8 and mode in ("auto", str(threads)),
+        "inconsistent CPU configuration",
+    )
+    return threads, mode, cap
+
+
 def check_cpu(lines, run, threads, scores, received, trace=None):
     """Match every logged service result and both risk counts to a serial replay."""
     it = iter(lines)
     require(
-        1 <= threads <= 4 and next(it, "").strip() == f"AXE_POOL {run} {threads} 16384",
+        1 <= threads <= 8 and next(it, "").strip() == f"AXE_POOL {run} {threads} 16384",
         "pool configuration mismatch",
     )
     seen = set()
@@ -436,7 +452,7 @@ def report(binary, folder, trace=None):
 
     def replay(rows, mode="--replay"):
         return subprocess.run(
-            [str(binary), folder.name, mode],
+            [str(binary), folder.name, mode] + (["1"] if mode == "--scores" else []),
             input="\n".join(rows) + "\n",
             text=True,
             stdout=subprocess.PIPE,
@@ -445,9 +461,9 @@ def report(binary, folder, trace=None):
         ).stdout.splitlines()
 
     def service(inputs, received):
-        threads = int((folder / "threads").read_text())
+        threads, requested, limit = thread_config(folder)
         with (folder / "axe.log").open() as events:
-            return check_cpu(
+            cpu = check_cpu(
                 events,
                 folder.name,
                 threads,
@@ -455,6 +471,8 @@ def report(binary, folder, trace=None):
                 received,
                 trace,
             )
+            cpu.update(requested=requested, limit=limit)
+            return cpu
 
     with (folder / "stdout.log").open(errors="replace") as f:
         result = audit(f, folder.name, replay, trace, service)
