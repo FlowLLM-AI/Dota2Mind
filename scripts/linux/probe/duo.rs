@@ -2,6 +2,7 @@
 mod http;
 mod tactics;
 mod motion;
+mod adaptive;
 use std::{env, io, net::TcpListener, thread, time::Duration};
 
 // Experimental intervention after scoring. All arms use the same observations.
@@ -26,6 +27,8 @@ struct Plan {
     scoring: bool,
     arm: Option<Arm>,
     version: Option<u8>,
+    experiment: bool,
+    watch: Option<(u32, u32)>,
     sight: Option<motion::Sight>,
     support: bool,
     eta: Option<(u32, u32)>,
@@ -56,7 +59,7 @@ impl Plan {
         let sight = if self.version.is_some() && player == 1 && observation.is_some() {
             Some(motion::Sight::parse(&mut parts)?)
         } else { None };
-        let rounds = if self.version.is_some() { 6 } else if self.arm.is_some() { 5 } else { 3 };
+        let rounds = if self.experiment { 7 } else if self.version.is_some() { 6 } else if self.arm.is_some() { 5 } else { 3 };
         if !(1..=2).contains(&player) || !(1..=rounds).contains(&id)
             || id < self.id || id > self.id + 1 || seq <= self.last[player]
             || !body.starts_with(&header) || parts.next().is_some() { return None; }
@@ -67,7 +70,7 @@ impl Plan {
         }
         if id != self.id {
             if event != "ready" { return None; }
-            *self = Plan { id, last: self.last, scoring: self.scoring, arm: self.arm, version: self.version, ..Plan::default() };
+            *self = Plan { id, last: self.last, scoring: self.scoring, arm: self.arm, version: self.version, experiment: self.experiment, ..Plan::default() };
         }
         self.last[player] = seq;
         if event == "cancel" { self.revoked = true; }
@@ -86,20 +89,27 @@ impl Plan {
                     let (now, _) = observation?;
                     match self.eta {
                         Some((sample, cd)) if !self.started && sample <= now && now - sample <= 500
-                            && self.held.map_or(true, |t| sample > t && now - t >= tactics::WAIT) => {
+                            && self.held.map_or(true, |t| sample > t && now - t >= tactics::WAIT)
+                            && self.watch.map_or(true, |(_, t)| sample > t && now - t >= adaptive::STEP) => {
                             let ready = cd.saturating_sub(now - sample);
                             let (action, trace) = tactics::decide(ready, self.held.is_none());
                             println!("score {id} {seq} {now} {sample} {cd} {trace}");
                             let action = if let Some(version) = self.version {
                                 let (v2, detail) = self.sight?.decide(ready, now-sample, self.held.is_none());
                                 println!("motion {id} {seq} {detail}");
-                                if version == 2 { v2 } else { action }
+                                if self.experiment {
+                                    let elapsed = self.watch.map_or(0, |(start, _)| now-start);
+                                    let (v3, trace) = adaptive::decide(self.sight?, ready, now-sample, elapsed);
+                                    println!("adaptive {id} {seq} {trace}");
+                                    if version == 3 { v3 } else { v2 }
+                                } else if version == 2 { v2 } else { action }
                             } else {
                                 self.arm.map_or(action, |a| a.order(self.held.is_some()))
                             };
                             match action {
                                 "blink" => self.started = true,
                                 "hold" => self.held = Some(now),
+                                "watch" => self.watch = Some((self.watch.map_or(now, |v| v.0), now)),
                                 _ => self.revoked = true,
                             }
                             action
@@ -125,15 +135,18 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
+    if run == "--adaptive-replay" { return adaptive::replay(); }
     if run == "--motion-replay" { return motion::replay(); }
     if run == "--replay" { return tactics::replay(); }
     let scoring = env::args().nth(2).as_deref() == Some("--tactics");
     if run == "--build" { println!("{}", tactics::BUILD); return Ok(()); }
     if scoring { assert_eq!(env::args().nth(3).as_deref(), Some(tactics::BUILD)); }
     let listener = TcpListener::bind("127.0.0.1:4101")?;
+    let experiment = env::args().nth(5).as_deref() == Some("adaptive");
     let mut version = None;
     let arm = match env::args().nth(4).as_deref() {
-        Some("v1") if scoring => { version = Some(1); None }
+        Some("v3") if scoring && experiment => { version = Some(3); None }
+        Some("v1") if scoring && !experiment => { version = Some(1); None }
         Some("v2") if scoring => { version = Some(2); None }
         None | Some("") => None,
         Some("now") if scoring => Some(Arm::Now),
@@ -141,7 +154,7 @@ fn main() -> io::Result<()> {
         Some("retreat") if scoring => Some(Arm::Retreat),
         _ => panic!("invalid comparison arm"),
     };
-    let mut plan = Plan { scoring, arm, version, ..Plan::default() };
+    let mut plan = Plan { scoring, arm, version, experiment, ..Plan::default() };
     println!("ready {run}");
     for socket in listener.incoming() {
         let stream = socket?;

@@ -329,6 +329,40 @@ python3 -IB scripts/linux/probe/motion.py run --timescale 8 --exit-after-call
 
 [评分依据与实测限制](../../docs/02-architecture.md#motion)
 
+<a id="adaptive"></a>
+
+### V2 与 V3 · 观察、反打和撤退
+
+环境与移动目标测试相同。每条命令同时运行两个隔离实例，使用同一套脱离规则和同一份初始观测。每局七轮，每轮记录 11 个游戏秒。仅对照评分与重新观察策略。
+
+```bash
+python3 -IB scripts/linux/probe/motion.py --adaptive run --timescale 4
+python3 -IB scripts/linux/probe/motion.py --adaptive run --timescale 8
+```
+
+单独运行可用 `bash scripts/linux/smoke.sh --adaptive v2` 或 `--adaptive v3`。两版都在嘲讽结束后撤离。每局先做单场校验，配对命令还会检查起点、等级、初始评分、倍速、二进制与脚本是否相同。启动器不向评分器发送走位标签、目标终点或未来指令。
+
+- `tactics.log` 中的 `adaptive` 依次记录计划、请求序号、已观察游戏毫秒、三种走位各自的命中样本数、完整承伤估计、立即跳净分、剩余时间内最乐观的净分、建议。三个分数字段均除以 72 还原为生命值。V2 局的 V3 评分只供对照，未执行的观察不累计时间。
+- `stdout.log` 的 `MIND_PATH` 是事后核对用的服务器坐标，记录计划、游戏时间、狼人和斧王各自的 x、y。`MIND_TURN` 为狼人收到反打命令的时刻。`watch` 表示继续观察，`extend` 表示到第一撤退点后继续走。
+- 结果末三项为撤退指令后承伤、首次到达撤退点后承伤、未确认脱离标记。承伤子项互相重叠，不可累加。末项为 1 时只能报告本轮观察到的伤害，不能认定已经脱离。
+
+将 `v2` 和 `v3` 设为同一批的两个原始目录。可选环境变量 `EXIT_RUNS` 为 [02 移动目标记录](../../docs/02-architecture.md#motion)中四个“嘲讽结束即撤”批次的八个目录，按表格从上到下、每行先 V1 后 V2，用冒号分隔。设置后还会复核撤退成本的 24 个样本。
+
+```bash
+(
+  set -e
+  p=scripts/linux/probe
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/motion.py" --adaptive report "$tmp/trial" "$v2" "$v3"
+  TACTICS_BIN="$tmp/trial" ADAPTIVE_RUNS="$v2:$v3" python3 -B "$p/test_adaptive.py"
+)
+```
+
+[决策规则、对照结果和限制](../../docs/02-architecture.md#adaptive)
+
 <a id="team"></a>
 
 ### 十人同时上报与多核基准

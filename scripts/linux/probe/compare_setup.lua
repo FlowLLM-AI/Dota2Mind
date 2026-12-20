@@ -7,6 +7,10 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
     if D2MMotion then
         cases = {{0.4, -1100}, {1.80, -1100}, {2.25}, {3.75}, {2.25, -1460}, {2.25, -1100}}
     end
+    if D2MAdaptive then
+        cases = {{0.55, -1090}, {1.78, -1140}, {2.35}, {3.95},
+                 {2.35, -1480}, {2.35, -1090}, {2.35, -1090, true}}
+    end
     local units, active, events, locked = nil, 0, 0, false
     local function clock() return GameRules:GetDOTATime(false, false) end
     local function controlled() return units[6]:HasModifier("modifier_axe_berserkers_call") end
@@ -16,7 +20,7 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
         local homes = {[1]=Vector(-1950,850,0), [2]=Vector(-2250,1350,0), [6]=Vector(-1600,1030,0)}
         for id in pairs(homes) do units[id] = PlayerResource:GetSelectedHeroEntity(id) end
         assert(units[1]:GetUnitName() == "npc_dota_hero_bane")
-        local i, phase = 1, "reset"
+        local i, phase, turned = 1, "reset", false
         units[6]:SetContextThink("D2MCompare", function()
             local t = clock()
             local t0 = 2 + (i-1)*25
@@ -53,6 +57,15 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
                 print(string.format("MIND_TRY %d %.3f %d",i,t,controlled() and 1 or 0))
                 phase = "escaping"
             end
+            if D2MAdaptive and phase == "moving" and cases[i][3] and not turned and t >= t0+0.25 then
+                turned = true
+                units[6]:MoveToTargetToAttack(units[2])
+                print(string.format("MIND_TURN %d %.3f",i,t))
+            end
+            if D2MAdaptive and active > 0 then
+                local p, a = units[6]:GetAbsOrigin(), units[2]:GetAbsOrigin()
+                print(string.format("MIND_PATH %d %.3f %.1f %.1f %.1f %.1f", i,t,p.x,p.y,a.x,a.y))
+            end
             if active > 0 and locked ~= controlled() then
                 locked = controlled()
                 print(string.format("MIND_LOCK %d %.3f %d",i,t,locked and 1 or 0))
@@ -66,7 +79,7 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MCompare then
                 units[6]:Stop()
                 phase = "gone"
             end
-            if phase == "gone" and t >= t0+9 then
+            if phase == "gone" and t >= t0+(D2MAdaptive and 11 or 9) then
                 print(string.format("MIND_CLOSE %d %.3f %d",i,t,events))
                 if D2MMotion then
                     -- Park the opponent away from lane XP between observations.

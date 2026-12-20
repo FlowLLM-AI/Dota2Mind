@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -14,9 +14,18 @@ scale=
 arm=
 motion=false
 release=false
+experiment=standard
 while (( $# )); do
     case "$1" in
         --exit-after-call) release=true ;;
+        --adaptive)
+            [[ $lineup == normal && ${2:-} =~ ^v[23]$ ]] || usage
+            lineup=tactics
+            arm=$2
+            experiment=adaptive
+            motion=true
+            release=true
+            shift ;;
         --motion)
             [[ $lineup == normal && ${2:-} =~ ^v[12]$ ]] || usage
             lineup=tactics
@@ -95,9 +104,12 @@ if [[ $isolated == yes ]]; then
             echo "$arm" > "$d/arm"
         fi
         if [[ $release == true ]]; then echo yes > "$d/exit-after-call"; fi
-        printf 'return {run="%s", mode="%s", motion=%s, release=%s, compare=%s}\n' "${d##*/}" "$lineup" "$motion" "$release" "$([[ -n $arm ]] && echo true || echo false)" > "$d/vscripts/bots/run_id.lua"
+        adaptive=false
+        if [[ $experiment == adaptive ]]; then adaptive=true; fi
+        printf 'return {run="%s", mode="%s", motion=%s, release=%s, adaptive=%s, compare=%s}\n' "${d##*/}" "$lineup" "$motion" "$release" "$adaptive" "$([[ -n $arm ]] && echo true || echo false)" > "$d/vscripts/bots/run_id.lua"
         printf '\nlocal D2MScoring = %s\n' "$([[ $lineup == tactics ]] && echo true || echo false)" >> "$d/vscripts/game/gameinit.lua"
         printf 'local D2MMotion = %s\n' "$motion" >> "$d/vscripts/game/gameinit.lua"
+        printf 'local D2MAdaptive = %s\n' "$adaptive" >> "$d/vscripts/game/gameinit.lua"
         cat "$here/probe/blink_setup.lua" "$here/probe/$setup.lua" >> "$d/vscripts/game/gameinit.lua"
     elif [[ $lineup == actions ]]; then
         cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
@@ -143,7 +155,7 @@ fi
     --cpus 4 --memory=6g --pids-limit 512 --ulimit core=0 --cap-drop ALL --security-opt=no-new-privileges \
     -v "$base/game/game:/dota/game:ro" -v "$d:/case" -v "$d/vscripts:/dota/game/dota/scripts/vscripts:ro" \
     -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" -e "MODE=$mode" -e "PROFILE=$profile" \
-    -e "ARM=$arm" -e "ISOLATED=$isolated" -e "MATCH_ID=${d##*/}" \
+    -e "EXPERIMENT=$experiment" -e "ARM=$arm" -e "ISOLATED=$isolated" -e "MATCH_ID=${d##*/}" \
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
         if [[ $ISOLATED == yes ]]; then
@@ -151,7 +163,7 @@ fi
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
             if [[ $LINEUP == duo || $LINEUP == tactics ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
             if [[ $LINEUP == tactics ]]; then
-                /case/tactics "$MATCH_ID" --tactics "$(cat /case/build-id)" "$ARM" >/case/tactics.log 2>&1 &
+                /case/tactics "$MATCH_ID" --tactics "$(cat /case/build-id)" "$ARM" "$EXPERIMENT" >/case/tactics.log 2>&1 &
             elif [[ $LINEUP == team || $LINEUP == duo ]]; then
                 "/case/$LINEUP" "$MATCH_ID" >"/case/$LINEUP.log" 2>&1 &
             elif [[ $LINEUP == decision ]]; then
@@ -214,7 +226,9 @@ if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"
 fi
 if [[ $isolated == yes ]]; then
-    if [[ $motion == true ]]; then
+    if [[ $experiment == adaptive ]]; then
+        python3 -IB "$here/probe/motion.py" --adaptive check "$d/tactics" "$d" | tee "$d/summary.txt"
+    elif [[ $motion == true ]]; then
         python3 -IB "$here/probe/motion.py" check "$d/tactics" "$d" | tee "$d/summary.txt"
     elif [[ -n $arm ]]; then
         python3 -IB "$here/probe/compare.py" check "$d/tactics" "$d" | tee "$d/summary.txt"

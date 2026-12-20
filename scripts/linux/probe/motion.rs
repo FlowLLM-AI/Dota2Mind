@@ -5,7 +5,7 @@ use std::io::{self, BufRead};
 
 // Immediate arms of the four earlier triplets, cases 1/2/5, in document order.
 // (snapshot -> taunt, control duration, ready & controlled -> damage, damage taken)
-const SAMPLES: [(i32, i32, i32, i32); 12] = [
+pub(super) const SAMPLES: [(i32, i32, i32, i32); 12] = [
     (533,2100,400,53), (500,2133,533,50), (400,2100,450,51),
     (467,2100,533,57), (500,2133,467,61), (433,2134,317,50),
     (567,2133,666,52), (600,2100,367,52), (500,2133,517,44),
@@ -14,10 +14,10 @@ const SAMPLES: [(i32, i32, i32, i32); 12] = [
 
 #[derive(Clone, Copy)]
 pub struct Sight {
-    span: i32,
-    before: i32,
-    distance: i32,
-    range: i32,
+    pub(super) span: i32,
+    pub(super) before: i32,
+    pub(super) distance: i32,
+    pub(super) range: i32,
 }
 
 impl Sight {

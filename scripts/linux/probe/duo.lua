@@ -1,8 +1,8 @@
 -- Private fixture. Only Axe and Bane communicate, through the match-local service.
 local cfg = require(GetScriptDirectory() .. "/run_id")
 local run, scoring = cfg.run, cfg.mode == "tactics"
-local rounds = cfg.motion and 6 or cfg.compare and 5 or 3
-local window = cfg.compare and 9 or 6
+local rounds = cfg.adaptive and 7 or cfg.motion and 6 or cfg.compare and 5 or 3
+local window = cfg.adaptive and 11 or cfg.compare and 9 or 6
 local homes = {Vector(-1950,850,0), Vector(-2250,1350,0)}
 local back = Vector(-2410,700,0)
 local skills = {"bane_brain_sap", "axe_berserkers_call"}
@@ -86,7 +86,7 @@ local function canFollow(b, q, u)
 end
 
 local function decode(p)
-    for _, v in ipairs({"blink","hold","ack","wait","follow","issued","stop"}) do
+    for _, v in ipairs({"blink","hold","watch","ack","wait","follow","issued","stop"}) do
         if p.body == p.prefix .. '"' .. v .. '",150]' then return v end
     end
     return "invalid"
@@ -112,6 +112,9 @@ local function consume(b, id, q, u)
                     log("blocked", p.n, not u and "lost" or canFollow(b,q,u) and "castable" or "invalid")
                 end
             elseif RealTime() - p.sent >= 0.150 then stop("expired")
+            elseif cfg.adaptive and id == 2 and v == "watch" and p.event == "ready" then
+                s.review = DotaTime() + 0.20
+                log("watch", p.n)
             elseif scoring and id == 2 and v == "hold" and p.event == "ready" then
                 if s.resume then return stop("repeated_hold") end
                 s.resume = DotaTime() + 1.2
@@ -174,6 +177,8 @@ function Think()
     end
     local u = target()
     if not u then stop("lost")
+    elseif cfg.adaptive and id == 2 and not s.jumped and elapsed >= 2.0 then stop("budget")
+    elseif cfg.adaptive and id == 2 and not s.jumped and GetUnitToUnitDistance(b,u) < 600 then stop("close")
     elseif cfg.release and id == 2 and s.hit and not u:HasModifier("modifier_axe_berserkers_call") then
         stop("released")
     elseif cfg.motion and elapsed >= 5.6 then stop("window")
@@ -190,7 +195,7 @@ function Think()
         if id == 2 then
             local dagger = b:GetItemInSlot(0)
             if not s.jumped and not s.pending.ready and usable(b,q,u) and dagger:IsFullyCastable()
-                and (not s.resume or t >= s.resume) and GetUnitToUnitDistance(b,u) >= 600
+                and (not s.review or t >= s.review) and (not s.resume or t >= s.resume) and GetUnitToUnitDistance(b,u) >= 600
                 and GetUnitToUnitDistance(b,u) <= 1050 then
                 send("ready")
             elseif s.jumped and not s.call and dagger:GetCooldownTimeRemaining() > 0 then
@@ -227,6 +232,14 @@ function Think()
                 s.last = RealTime()
                 send("status")
             end
+        end
+    end
+    if cfg.adaptive and id == 2 and s.stop and not s.extended then
+        local waypoint = s.jumped and homes[2] or Vector(-2580,1800,0)
+        if u and GetUnitToLocationDistance(b,waypoint) < 100 and GetUnitToUnitDistance(b,u) < 500 then
+            s.extended = true
+            log("extend")
+            b:Action_MoveToLocation(Vector(-2850,1100,0))
         end
     end
     if not s.tick or t-s.tick >= 0.10 or q:IsInAbilityPhase() ~= s.phase then
