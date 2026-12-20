@@ -17,41 +17,59 @@
 
 ## 1. 原生接口 · 从哪里开始读
 
-### 游戏调用脚本
+下文的引擎规则按 [Valve 英文页固定版本 311539](https://developer.valvesoftware.com/w/index.php?title=Dota_Bot_Scripting&oldid=311539) 核对（页面最后编辑于 2023-06-01）。章节链接方便查阅最新原文。游戏更新后，先按文档约束调用，再用[目标构建的实测](#checks)检查差异。
 
-先看回调所在的文件。同名的 `Think()` 在选人阶段和战斗模式里负责不同的事。下表链接指向 OpenHyperAI 对应入口，方便对照。
+### 先决定接管哪一部分
+
+按 [Valve 的默认流程](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Overview)，团队给出建议，每个英雄选择意愿最高的模式，当前模式再下达动作。例如团队希望推中，残血斧王仍可以优先撤退。脚本放在 [`game/dota/scripts/vscripts/bots/`](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Directory_Structure)。
+
+| 接管方式 | 引擎怎么调用 | 对我们意味着什么 |
+| --- | --- | --- |
+| [按模块接管](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Mode_Override) | 保留团队和模式选择，按需实现模式、技能、物品等回调。 | 首版沿用这条路径，先验证一套跳吼。需要协调多个回调对同一英雄发出的指令。 |
+| [完全接管](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Complete_takeover) | 在 `bot_generic.lua` 实现每帧调用的 `Think()`，所有机器人改由脚本决策。用 `bot_axe.lua` 可以只接管斧王。 | 被接管的英雄不再依赖默认团队和模式思考。移动、攻击、撤退等都要有自己的实现。 |
+
+**判断接管范围要看函数。** OpenHyperAI 的 [bot_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/bot_generic.lua#L1-L21) 只定义了 `MinionThink`。仅凭文件名就判断它接管了所有英雄的 `Think`，会找错入口。
+
+### 游戏何时调用脚本
+
+同名的 `Think()` 在选人阶段和战斗模式里负责不同的事。下表左列链接到 OpenHyperAI 已有入口，中列链接到 Valve 对回调的描述。
 
 | 脚本入口 | 作用 | Dota2Mind 的约定 |
 | --- | --- | --- |
-| [hero_selection.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/hero_selection.lua#L940-L1035) 的 `Think()`、`UpdateLaneAssignments()` | 选人、分路 | 记录实际选中的英雄和位置。进入对局后再绑定英雄对象。 |
-| [mode_farm_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_farm_generic.lua#L57-L66) 的 `GetDesire()`、[Think()](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_farm_generic.lua#L477-L490) | 表达模式意愿、执行当前模式 | 评分只读状态。执行时由统一入口处理移动、攻击与避险。 |
-| [ability_item_usage_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L8376-L8392) 的 `AbilityUsageThink()`、`ItemUsageThink()` | 英雄技能、主动装备 | 跳刀和吼共享同一份动作进度，两个回调不能各自发起一套连招。 |
-| [item_purchase_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/item_purchase_generic.lua#L439-L454) 的 `ItemPurchaseThink()` | 购买物品 | 每次购买保留返回结果，核对库存后再推进购买清单。 |
-| [bot_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/bot_generic.lua#L14-L21) 的 `MinionThink(hMinionUnit)` | 处理随从。该版本这个文件只定义随从回调 | 显式区分当前英雄和传入的随从，分别记录动作。 |
+| [hero_selection.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/hero_selection.lua#L940-L1035) | [选人和分路](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Hero_Selection)期间，`Think()` 每帧处理选人，`UpdateLaneAssignments()` 在开局前每帧提供玩家与分路的对应关系。 | 记录实际选中的英雄和位置。进入对局后再绑定英雄对象。 |
+| `team_desires.lua`（Valve 可选入口） | [团队意愿](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Team_Level_Desires)中 `TeamThink()` 每队每帧一次。推线、防守、发育分别返回上、中、下三路的意愿值。 | 团队建议只参与评分。不要从团队回调直接替五个英雄下指令。 |
+| [mode_farm_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_farm_generic.lua#L57-L66) 和[执行入口](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_farm_generic.lua#L464-L490) | [模式](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Mode_Override)的 `GetDesire()` 约每 300 ms 返回 0 到 1 的分数。选中时调 `OnStart()`，激活期间每帧调 `Think()`，退出时调 `OnEnd()`。 | 评分只读状态。切换模式时检查未完成的动作，不把 300 ms 当成网络请求周期。 |
+| [ability_item_usage_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L8376-L8418) | [技能与物品](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Ability_and_Item_usage)的 `AbilityUsageThink()`、`ItemUsageThink()` 每帧调用。信使、买活、加点也各有回调。 | 跳刀和吼共享同一份动作进度，两个回调不能各自发起一套连招。 |
+| [item_purchase_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/item_purchase_generic.lua#L439-L454) | [购买](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Item_Purchasing)由独立的 `ItemPurchaseThink()` 每帧处理。 | 每次购买保留返回结果，核对库存后再推进购买清单。 |
+| [bot_generic.lua](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/bot_generic.lua#L14-L21) | [随从控制](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Minion_Control)每帧对每个受控随从调用 `MinionThink(hMinionUnit)`，包括幻象、召唤物和支配单位，信使另算。 | 分开记录英雄和传入随从的动作。OpenHyperAI 在函数内部再按每个随从限频。 |
 
-游戏决定何时调用脚本。一次模式评分、一次技能回调和一次网络响应不能当作同一个时刻。首版不依赖固定帧率，也不假设装备回调一定先于技能回调。
+**未定义回调和提前返回有区别。** Valve 明确说明技能与物品组中缺失的回调由默认 C++ 实现处理。自己定义了 `AbilityUsageThink()` 后，即使这帧直接 `return`，也不能指望默认逻辑补一次施法。英雄专属脚本要复用通用实现时，按 [附录 A](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Appendix_A_-_Chaining_to_a_generic_implementation_in_Lua) 显式调用。首版不假设物品回调一定先于技能回调。
 
 **两个执行环境。** 选人、技能、物品、模式属于 Bot 脚本。用于采集胜方的 [result.lua](../scripts/linux/probe/result.lua) 在独立的服务端游戏脚本环境监听事件。服务端结算信息只用于裁判和复核，不作为机器人的观测输入。
 
 ### 脚本读取游戏
 
-`GetBot()` 是全局函数，返回当前机器人的游戏对象。Lua 用 `bot:GetHealth()` 读取这个对象的生命值。以下用 `u` 表示单位，用 `s` 表示技能或物品。对象句柄只留在 Lua，发给 Rust 的是普通数值、坐标和本局标识。
+查原文时按调用对象分三类。[全局函数](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#GLOBAL_FUNCTIONS)直接写 `GetBot()`，只有存在当前机器人时才使用返回对象。[单位方法](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#UNIT_SCOPED_FUNCTIONS)写作 `u:GetHealth()`，[技能或物品方法](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#Ability-Scoped)写作 `s:GetLevel()`。对象句柄只留在 Lua，发给 Rust 的是普通数值、坐标和本局标识。
 
 | 想知道什么 | 原生 Lua 调用示例 | 读数边界 |
 | --- | --- | --- |
 | 谁在行动 | `GetTeam()`、`GetBot()`、`bot:GetPlayerID()`、`bot:GetUnitName()` | 玩家 ID 表示控制者。英雄名表示类型。二者均不能唯一识别场上的分身。 |
-| 何时看到 | `DotaTime()`、`RealTime()` | 前者按游戏秒记录，保留开局前负值。后者用于测本机耗时，暂停和倍速下单独校验。 |
+| 何时看到 | `DotaTime()`、`GameTime()`、`RealTime()` | 前两者随游戏暂停，分别表示比赛时钟、从选人开始的游戏时间。第三个从应用启动起计时，游戏暂停时仍走。 |
 | 单位现状 | `u:CanBeSeen()`、`u:IsAlive()`、`u:GetLocation()`、`u:GetHealth()`、`u:GetMana()`、`u:GetLevel()` | 先确认对象仍有效、敌人当前可见，再取实时字段。看不见时血量未知，不能写成 0。 |
-| 周围有哪些人 | `bot:GetNearbyHeroes(1200, true, BOT_MODE_NONE)` | 以调用者为圆心，示例半径 1200，`true` 查敌方，`BOT_MODE_NONE` 不按模式筛选。只代表这次局部查询。 |
+| 周围有哪些人 | `bot:GetNearbyHeroes(1200, true, BOT_MODE_NONE)` | 以调用者为圆心，Valve 要求半径 **小于 1600**。查敌人时必须传 `BOT_MODE_NONE`。原文描述为由近到远，[实测](#radius)发现距离读数会逆序。 |
 | 对线环境 | `bot:GetNearbyLaneCreeps(1200, true)`、`bot:GetNearbyTowers(1200, true)`、`GetLaneFrontLocation(team, lane, 0)` | 前两项找附近敌兵和塔。兵线前沿是位置估计，不能据此断定塔下安全。 |
-| 敌人去了哪里 | `GetHeroLastSeenInfo(player_id)` | 读取历史记录前检查是否有结果。[OpenHyperAI 示例](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/jmz_func.lua#L4151-L4168)读取 `info[1].location` 和 `time_since_seen`，时间阈值属于策略。 |
+| 敌人上次在哪里 | `GetHeroLastSeenInfo(player_id)` | 同一玩家可能控制多个英雄，逐条检查 `location` 和 `time_since_seen`。[OpenHyperAI 示例](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/jmz_func.lua#L4151-L4168)取第一条。不能据此假设第一条一定是真身或最新记录。 |
 | 吼有多大范围 | `bot:GetAbilityByName("axe_berserkers_call")`、`s:GetLevel()`、`s:GetSpecialValueInt("radius")` | 先确认技能存在且已学习。小数参数用 `GetSpecialValueFloat`。对照版本快照核验天赋是否已计入，防止重复相加。 |
 | 跳刀能否用 | `bot:GetItemInSlot(slot)`、`s:GetName()`、`s:GetCooldownTimeRemaining()`、`s:IsFullyCastable()` | 区分未持有、不在可用栏、冷却中和可尝试。释放前还要检查被控状态、落点和距离。 |
 | 当前在做什么 | `bot:GetTarget()`、`bot:GetAttackTarget()`、`bot:IsCastingAbility()`、`bot:IsChanneling()`、`bot:NumQueuedActions()` | 指定目标、正在攻击的单位和排队动作分别记录。队列为空也不能证明上次动作成功。 |
 
-**先核对调用者。** 只读当前机器人或它控制的随从的动作队列。每次回调先用 `GetBot()` 确认当前玩家。上一版探针曾经重新加载整个入口，导致 3 号玩家查询 4 号玩家的队列，回显却仍成功。[对照实验](openhyperai-compatibility.md)重现了 34,127 条队列警告。现在把采样代码插到原入口的 `return X` 前，保留各回调的作用域。
+**可见和隐身可以同时成立。** `CanBeSeen()` 判断己方当前能否看见单位，`IsInvisible()` 描述隐身状态。隐身单位被侦测后可能仍然可见。要找 1600 以外的敌人，可从 `GetUnitList(UNIT_LIST_ENEMY_HEROES)` 取候选，先检查有效性和己方视野，再按实际距离筛选。引擎每帧至多生成一次列表，Lua 重复遍历仍有成本。
 
-**分开记录两种时间。** 游戏时间描述世界状态，可能从选人倒计时切换到赛前负值。用递增的 `seq` 排序，不能只按 `DotaTime()` 排序。用 `RealTime()` 的差值测往返时间。调用 `CreateHTTPRequest(":4101")` 时发送的是 `team`、`id`、`seq`。当前每局有独立的回环地址空间，跨局分析还要加运行目录中的对局 ID。
+**先核对调用者。** 探针只读当前机器人的动作队列。每次回调先用 `GetBot()` 确认当前玩家。上一版探针曾经重新加载整个入口，导致 3 号玩家查询 4 号玩家的队列，回显却仍成功。[对照实验](openhyperai-compatibility.md)重现了 34,127 条队列警告。现在把采样代码插到原入口的 `return X` 前，保留各回调的作用域。
+
+**请求如何计时。** 用 `DotaTime()` 描述局面，保留开局前负值。每名英雄用递增的 `seq` 标记请求顺序，用同一进程内两次 `RealTime()` 的差值测往返耗时。游戏暂停期间可能收到过期响应，恢复后仍需检查时限。
+
+**HTTP 的证据来自实测。** 这版 Valve 页面中未找到 `CreateHTTPRequest` 条目。[回显探针](../scripts/linux/probe/observe.lua)通过 `CreateHTTPRequest(":4101")` 发送 `team`、`id`、`seq`，在异步回调里对照 `reply.Body` 和原请求。每局有独立的回环地址空间。跨局分析另加运行目录中的对局 ID。回显匹配只验证本机通信。
 
 ### 脚本向游戏下指令
 
@@ -64,7 +82,9 @@
 | 对单位施法 | `bot:Action_UseAbilityOnEntity(ult, target)` | 目标仍有效且可被选中。斩杀成功可能重置冷却，结合动作和目标状态判断。 |
 | 购买 | `bot:ActionImmediate_PurchaseItem("item_blink")` | 保存这一次调用的返回值，复查物品栏和储物处。打印日志时不要再次调用购买。 |
 
-`Action_*` 用于下达新的普通指令，`ActionPush_*` 用于插到队首，`ActionQueue_*` 用于追加到队尾。选择队列动作前先判断中间是否需要重新观察。跳刀落地后敌人可能已经走开，因此先提交跳刀，确认落点后再决定是否吼。撤销本地计划只阻止后续提交，已进入游戏队列的动作须另行处理。
+[Valve 单位接口](https://developer.valvesoftware.com/wiki/Dota_Bot_Scripting#UNIT_SCOPED_FUNCTIONS)列出 `Action_*`、`ActionPush_*` 和 `ActionQueue_*`。可以用 `NumQueuedActions()` 读队列长度，用 `GetQueuedActionType(index)` 查排队动作类型。`Action_ClearActions(true)` 会清队列并要求停止。仅撤销 Lua 里的计划不会清除已排队的动作。
+
+首版先把三种调用理解为普通下令、队首插入、队尾追加。**当前动作会不会被打断、队列里已有的动作是否保留，仍需实测。** 跳刀落地后敌人可能已经走开，因此只提交跳刀，确认实际落点后再决定是否吼。收到 Rust 的新计划时也不自动清队列，以免打断持续施法。
 
 <a id="oha"></a>
 
@@ -76,10 +96,12 @@
 
 | 层次 | 具体行为 |
 | --- | --- |
-| 原生 `bot:GetNearbyHeroes(...)` | 按位置、阵营和模式查附近英雄。先在未加载第三方脚本的环境中记录原始结果。 |
+| 原生 `bot:GetNearbyHeroes(...)` | 按位置、阵营和模式查附近英雄。纯原生对照应在不加载第三方脚本的环境下采集。目前的探针调用的是 OpenHyperAI 保存的原函数。 |
 | [OpenHyperAI 同名改写](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_global_overrides.lua#L226-L234) | 保存原函数。若调用者自身不可见，返回 `nil`。否则将请求半径限制到最多 1600，再调用原函数。这个上限是源码中的处理，不能由此推导引擎上限。 |
 | [J.GetNearbyHeroes](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/jmz_func.lua#L2516-L2537) | 调用上面的单位方法，保留查询失败的 `nil`。按[有效英雄条件](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/utils.lua#L537-L552)排除无敌等单位，再排除识别出的米波分身。最后一个分身状态条件检查的是查询者 `bot`。 |
 | [X.ConsiderQ](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/BotLib/hero_axe.lua#L208-L253) | 判断技能可用性、范围、敌人是否持续施法以及当前进攻目标。代码里的 `radius - 50` 和 `radius - 90` 是两个场景的策略余量。 |
+
+**1600 恰好是分歧点。** [斧王脚本第 161 行](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/BotLib/hero_axe.lua#L161)直接传 1600。改写层执行 `math.min(nRadius, 1600)` 后仍是 1600，超出了 Valve 写明的 `nRadius < 1600`。当前构建的[额外对照](#radius)能收到返回表，不能据此推断其他版本也接受该值。Dota2Mind 按严格小于处理。
 
 加载路径也会改变行为。[通用脚本](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L10-L12)引入 `jmz_func`，后者[加载 aba_item](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/jmz_func.lua#L30)，而 [aba_item 第一行](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_item.lua#L1)加载全局改写。即使调用处只写了 `bot:GetNearbyHeroes`，也要确认当前环境有没有加载这些模块。
 
@@ -119,7 +141,7 @@ local function nearby_enemies(bot, unit_id)
     end
 
     local result = {}
-    for _, u in pairs(units) do
+    for _, u in ipairs(units) do
         if not u or u:IsNull() then return nil, "invalid_handle" end
         if u:CanBeSeen() and u:IsAlive() then
             local p = u:GetLocation()
@@ -138,7 +160,8 @@ end
 ```
 
 - **查询失败。** 返回 `nil` 和原因。本轮省略 `visible_enemies`，接收端将缺失字段视为未知，保留带时间的历史记录。禁止把上次位置当作当前可见位置。
-- **查询成功但无人。** 空表在 JSON 中明确编码为 `[]`。它只说明该英雄这次在 1200 范围内没有看到存活敌方英雄。队友可能仍看得见范围外的敌人。
+- **查询成功但结果为空。** 空表在 JSON 中明确编码为 `[]`。它只说明本次查询没有返回可见、存活的敌方英雄。不能据此判定周围安全。
+- **候选顺序。** 用 `ipairs` 保留返回数组的次序，便于复盘。需要最近目标时，逐个复核可见性与当前距离，再从满足条件的候选中取最小值。不能直接取第一项。
 - **单位身份。** 同一存活单位在本局内使用稳定标识。五个英雄共享目标前要验证跨回调、跨英雄能否可靠对应。无法匹配时保留来源英雄和本地编号，禁止仅凭英雄名或玩家 ID 合并。旧对象失效时废弃映射，执行前必须重新找到有效对象。
 
 示例遇到失效句柄、缺少坐标或无法分配标识时，整次查询标为未知。明确不可见或已死亡的单位不放入当前可见列表。可见但无敌的单位仍保留，是否攻击由后续决策判断。序列化时需单独验证空数组编码。
@@ -210,13 +233,76 @@ bash scripts/linux/smoke.sh --api --timescale 16
 
 两场脚本异常、跨单位调用和视野警告均为 0。另有 15 条引擎拒单。查 [04 的完整局](full-matches.md)可以看到同样的区别。通信、脚本健康和动作执行结果是三个独立指标。
 
+<a id="radius"></a>
+
+### 半径与排序 · 第一项一定最近吗？
+
+**不能直接用第一项选最近的敌人。** 半径 1200 时，104 次查询能比较至少两个可见存活单位。其中 9 次按距离读数判断，排在最前面的可见单位更远。
+
+另起一场限时测试（`smoke-WRUr7s9S`），沿用上面的游戏构建、阵容和 OpenHyperAI 版本。请求 32×，实测 4.64×。前两场 929 次采样对编号做过排序，所以单独统计本场。在同一个技能回调内，连续用保存的原函数查 1200、1599、1600，按返回次序记录可见存活单位的 `GetUnitToUnitDistance`。每行样本包含三次查询。
+
+| 请求半径 | 返回表的次数 | 至少两个可测目标 | 首个可测目标并非最近 | 至少一个距离读数超出半径 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1200 | 460 / 460 | 104 | 9 | 14 |
+| 1599 | 460 / 460 | 150 | 11 | 7 |
+| 1600 | 460 / 460 | 150 | 11 | 7 |
+
+每列按查询次数统计，空表也计入返回表。1599 和 1600 的 460 组记录逐组相同，1200 和 1599 有 73 组不同。未刻意把目标固定在 1599 到 1600 之间，无法区分引擎是否截断了半径。本场回显 460 / 460，脚本异常、跨单位调用和视野警告均为 0，另有 9 条引擎拒单。
+
+**三条可以复查的记录**
+
+- 游戏第 30 秒，0 号玩家查询 1200 得到空表，紧接着查询 1599 却读到 6 号距离 1139.23、8 号距离 1251.60。
+- 游戏第 70 秒，斧王查询 1200，第一项 8 号距离 997.28，第二项 6 号距离 971.61。按这个读数，第二项更近。
+- 第 396.10 秒，5 号玩家查询 1200，返回的 3 号距离读数为 12960.16。对照 `MIND_TICK`，观察者上次采样在 25.17 个游戏秒前，坐标从 `[-5399, 4904]` 变到 `[6800, 5688]`。应单独复测重生和传送后的首次查询。
+
+**如何使用这个结果。** 查询只用于收集候选。跳刀落地后，重新确认敌人可见、仍存活、距离满足吼的范围，再决定是否出手。实验保留了 OpenHyperAI 环境，查询与测距也是两次调用。还不能确定差异来自引擎内部更新时机、距离计算方式还是脚本环境。
+
+<details>
+<summary>复现半径对照（只改临时副本）</summary>
+
+在 Linux 项目根目录执行以下命令。保留原来的 `DOTA2_HOME`，确保它是绝对路径。运行时仍由原脚本创建隔离的对局目录。
+
+```bash
+trial=$(mktemp -d)
+git archive 3e65f2f scripts/linux | tar -x -C "$trial"
+```
+
+在 `$trial/scripts/linux/probe/api.lua` 的 `sampleAPI` 中，紧接 `local id = self:GetPlayerID()` 加入以下代码。沿用当前函数的 `rawNearby`、`record` 和 `seq`。
+
+```lua
+local function measured(radius)
+    local ok, list = pcall(rawNearby, self, radius, true, BOT_MODE_NONE)
+    if not ok then return "error" end
+    if type(list) ~= "table" then return "nil" end
+    local ret = {}
+    for i, u in ipairs(list) do
+        if not u or u:IsNull() then ret[i] = "null"
+        elseif not u:CanBeSeen() then ret[i] = "hidden"
+        elseif not u:IsAlive() then ret[i] = "dead"
+        else
+            ret[i] = string.format("%d:%.4f", u:GetPlayerID(), GetUnitToUnitDistance(self, u))
+        end
+    end
+    return #ret == 0 and "-" or table.concat(ret, ",")
+end
+local a = measured(1200)
+local b = measured(1599)
+local c = measured(1600)
+record(string.format("MIND_RANGE %d %d %s %s %s", id, seq, a, b, c))
+```
+
+运行 `bash "$trial/scripts/linux/smoke.sh" --api --timescale 32`。从输出的 `run=` 目录读取 `stdout.log`。只统计进入 `DOTA_GAMERULES_STATE_GAME_IN_PROGRESS` 后的 `MIND_RANGE` 行，按玩家和序号关联 `MIND_API`。后三列依次对应 1200、1599、1600。`-` 表示空表，`玩家编号:距离` 保留查询次序，比较距离时跳过无效、不可见和死亡单位。
+
+</details>
+
 ### 尚未覆盖的场景
 
 | 测试 | 检查点 |
 | --- | --- |
 | 视野与范围 | 让目标走出查询半径、进入迷雾、重新出现。分别记录本人和队友的观测，历史位置不得触发单位施法。 |
-| 同名函数 | 增加不加载第三方脚本的原生基线，单独验证分身、空查询、不同半径和查询失败。 |
+| 同名函数与范围 | 不加载 OpenHyperAI，在固定位置和移动状态下分别复测。交换半径查询顺序，并排记录坐标、平面距离和接口距离。让目标停在 1599 与 1600 之间，检查边界。 |
 | 单位身份 | 两名队友同时看到同一目标，再加入同名幻象。核对真身能否对齐、不同单位是否被错误合并。死亡重生后重新验证映射。 |
-| 回调与队列 | 记录多个回调对同一计划的竞争。重复送达后，在落地前后分别触发撤退，每个阶段最多提交一次，撤退后不再执行旧计划。 |
+| 动作队列 | 在相同的移动与排队攻击过程中分别发送普通、Push、Queue 指令。对照发送前后的当前动作、队列类型和实际执行次序，另测清队列时是否打断施法。 |
+| 回调与抢占 | 记录多个回调对同一计划的竞争。重复送达后，在落地前后分别触发撤退，每个阶段最多提交一次，撤退后不再执行旧计划。 |
 | 结果不明 | 让施法被打断、目标离开范围或斩杀后冷却重置。检查“提交、施法、命中”是否能分开解释。 |
 | 本机通信 | [无界面环境](04-simulation.md)已验证回环请求。后续注入延迟、重复与断连，确认网络故障时仍能避险。 |
