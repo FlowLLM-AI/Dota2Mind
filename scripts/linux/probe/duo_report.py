@@ -32,7 +32,7 @@ def one(rows, event, value=None):
     return found[0]
 
 
-def reconcile(rows, service, run):
+def reconcile(rows, service, run, scoring=False):
     sends, replies = {}, {}
     last = {1: 0, 2: 0}
     for r in rows:
@@ -54,32 +54,37 @@ def reconcile(rows, service, run):
         require(label == "decision" and key in sends and key not in decisions
                 and event == '"' + sends[key].value + '"' and replies[key].value == intent,
                 f"unexpected Rust decision {key}")
-        ms = 105 if key[0] > 1 and intent == "follow" else 0
+        ms = 105 if not scoring and key[0] > 1 and intent == "follow" else 0
         require(int(delay) == ms and (replies[key].real - sends[key].real) * 1000 >= ms - .01,
                 "delay mismatch")
         decisions[key] = intent
     require(sends.keys() == decisions.keys(), "missing Rust decision")
     for plan in (1, 2, 3):
         actions = [v for k, v in decisions.items() if k[0] == plan and v not in ("wait", "issued")]
-        require(actions == ["blink", "ack", "follow"] + (["ack"] if plan == 1 else ["stop", "stop"]),
-                f"plan {plan} unexpected decisions {actions}")
+        expected = ["blink", "ack", "follow"] + (["ack"] if plan == 1 else ["stop", "stop"])
+        if scoring:
+            expected = [["blink", "ack", "follow", "ack"],
+                        ["hold", "blink", "ack", "follow", "ack"], ["stop", "stop"]][plan-1]
+        require(actions == expected, f"plan {plan} unexpected decisions {actions}")
     return sends
 
 
-def check_trace(rows, actions):
+def check_trace(rows, actions, cooling=False):
     require([r.event for r in rows if r.event not in ("tick", "send", "read")] ==
             ["start"] + actions + ["end"], "unexpected action sequence")
     start, end = rows[0], rows[-1]
     require(start.event == "start" and end.event == "end" and end.t - start.t >= 5.99
-            and not (start.taunt or start.cd or start.phase or start.blink or end.queue)
+            and bool(start.cd) == cooling and not (start.taunt or start.phase or start.blink or end.queue)
             and all(0 <= b.t-a.t <= .25 and a.real <= b.real for a, b in zip(rows, rows[1:])),
             "incomplete trace")
 
 
-def check(plan, rows, sends, damage, lost):
+def check(plan, rows, sends, damage, lost, scoring=False):
     bane, axe = ([r for r in rows if r.player == i and r.plan == plan] for i in (1, 2))
-    check_trace(axe, ["blink", "call"] + ([] if plan == 1 else ["stop"]))
-    check_trace(bane, ["sap"] if plan == 1 else ["stop", "blocked"])
+    attack = scoring or plan == 1
+    held = scoring and plan == 2
+    check_trace(axe, (["hold"] if held else []) + ["blink", "call"] + ([] if attack else ["stop"]))
+    check_trace(bane, ["sap"] if attack else ["stop", "blocked"], cooling=held)
     blink, call, hit = one(axe, "blink"), one(axe, "call"), one(axe, "send", "hit")
     start = sends[plan, 2, blink.seq]
     order = one(axe, "read", "blink")
@@ -92,9 +97,11 @@ def check(plan, rows, sends, damage, lost):
     follow = one(bane, "read", "follow")
     ask = sends[plan, 1, follow.seq]
     age = (follow.real - ask.real)*1000
+    ready = [r for r in bane if r.event == "send" and r.value == "ready"]
     require(ask.value == "check" and ask.taunt and hit.real <= follow.real
-            and one(bane, "send", "ready").real < blink.real, "unsupported follow")
-    if plan == 1:
+            and ready and (scoring or len(ready) == 1) and ready[0].real < blink.real,
+            "unsupported follow")
+    if attack:
         sap, effect = one(bane, "sap"), one(bane, "send", "cooldown")
         require(sap.seq == follow.seq and follow.real <= sap.real < ask.real + .150
                 and sap.taunt and sap.distance >= 0 and not sap.cd and effect.cd > 0

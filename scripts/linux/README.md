@@ -222,6 +222,44 @@ DUO_LOG="$run/stdout.log" python3 -B scripts/linux/probe/test_duo.py
 - `stdout.log` 的 `MIND_PAIR` 记录计划、玩家、游戏秒、真实秒、事件、序号、值、坐标、目标距离、嘲讽、技能冷却、前摇、跳刀冷却和队列长度。距离 −1 表示找不到可见目标。`MIND_DUO_DAMAGE` 来自服务器伤害事件。
 - `summary.txt` 展示命中、跟进、撤退和拦截时刻。退出码为零才表示[三种场景](../../docs/02-architecture.md#duo)全部通过。脚本错误、越权读取、拒单、回包过期、缺少伤害证据或取消后误施法均无法通过。设置 `DUO_LOG` 的单测会在内存中篡改日志样本，验证错误能被发现。
 
+<a id="tactics"></a>
+
+### 先手评分与回放
+
+复用双英雄实验的安装环境。在项目根目录运行，默认请求 4× 倍速。每条命令启动一场隔离测试。当前估计值只在构建 `27523821` 上做过校准，构建不一致时启动器会提示重新校准。
+
+```bash
+bash scripts/linux/smoke.sh --tactics
+bash scripts/linux/smoke.sh --tactics --timescale 8
+```
+
+每场依次测试蚀脑可用、短冷却、长冷却。启动器自动比对 Lua 请求、Rust 决策、服务端伤害事件和撤退位置，再用相同的 Rust 评分函数回放。单独查看 `summary.txt` 即可看到[评分结果](../../docs/02-architecture.md#tactics)。`tactics.log` 中的 `score` 行在计划号、斧王请求序号、斧王时间、队友采样时间和队友冷却之后，依次记录以下字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `v1`、剩余冷却、允许等待 | 所有时间为游戏毫秒。允许等待取 1 或 0 |
+| 立即跳的四个数 | 预计蚀脑命中、预计控制结束、有效伤害、得分 |
+| 等一次的四个数 | 含义相同，已经等过时用四个短横线占位 |
+| 撤退得分、选择 | `blink` 立即跳，`hold` 等 1.2 个游戏秒后重算，`stop` 撤退 |
+
+以下操作不启动新游戏。将 `run` 设为上面打印的 `--tactics` 目录，`old` 设为之前通过验收的 `--duo` 目录。保留原目录名及 `build-id`、`lineup`、`stdout.log` 和对应的 Rust 日志。使用当前项目编译的程序重算，历史目录只提供数据。
+
+```bash
+(
+  set -e
+  p=scripts/linux/probe
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -I "$p/tactics_report.py" "$tmp/trial" "$run"
+  python3 -I "$p/tactics_report.py" "$tmp/trial" "$old"
+  TACTICS_BIN="$tmp/trial" TACTICS_RUN="$run" python3 -B "$p/test_tactics.py"
+)
+```
+
+对 `--tactics` 日志逐次复核实时评分。对 `--duo` 旧日志只取第一轮正常跟进，改变队友冷却做离线比较。测试在内存中修改时间、得分、回执和位置，检查报告能否拒绝不一致的数据。原始文件不变。
+
 <a id="team"></a>
 
 ### 十人同时上报与多核基准

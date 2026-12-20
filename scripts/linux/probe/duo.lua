@@ -1,5 +1,6 @@
 -- Private fixture. Only Axe and Bane communicate, through the match-local service.
-local run = require(GetScriptDirectory() .. "/run_id")
+local cfg = require(GetScriptDirectory() .. "/run_id")
+local run, scoring = cfg.run, cfg.mode == "tactics"
 local homes = {Vector(-1950,850,0), Vector(-2250,1350,0)}
 local back = Vector(-2410,700,0)
 local skills = {"bane_brain_sap", "axe_berserkers_call"}
@@ -32,7 +33,13 @@ local function send(event)
     s.pending[event] = p
     log("send", seq, event)
     local req = CreateHTTPRequest(":4101")
-    req:SetHTTPRequestRawPostBody("application/json", prefix .. '"' .. event .. '"]')
+    local extra = ""
+    if scoring and event == "ready" then
+        local b = GetBot()
+        local cd = b:GetAbilityByName(skills[b:GetPlayerID()]):GetCooldownTimeRemaining()
+        extra = string.format(",%d,%d", math.floor(DotaTime()*1000+0.5), math.ceil(cd*1000))
+    end
+    req:SetHTTPRequestRawPostBody("application/json", prefix .. '"' .. event .. '"' .. extra .. ']')
     req:Send(function(reply)
         p.body = reply and reply.Body
         inbox[#inbox+1] = p
@@ -45,7 +52,8 @@ local function stop(reason)
     local b = GetBot()
     log("stop", nil, reason)
     b:Action_ClearActions(true)
-    b:Action_MoveToLocation(b:GetPlayerID() == 2 and homes[2] or back)
+    local escape = s.jumped and homes[2] or Vector(-2580,1800,0)
+    b:Action_MoveToLocation(b:GetPlayerID() == 2 and escape or back)
     if reason ~= "ordered" then send("cancel") end
 end
 
@@ -60,7 +68,7 @@ local function canFollow(b, q, u)
 end
 
 local function decode(p)
-    for _, v in ipairs({"blink","ack","wait","follow","issued","stop"}) do
+    for _, v in ipairs({"blink","hold","ack","wait","follow","issued","stop"}) do
         if p.body == p.prefix .. '"' .. v .. '",150]' then return v end
     end
     return "invalid"
@@ -86,6 +94,10 @@ local function consume(b, id, q, u)
                     log("blocked", p.n, not u and "lost" or canFollow(b,q,u) and "castable" or "invalid")
                 end
             elseif RealTime() - p.sent >= 0.150 then stop("expired")
+            elseif scoring and id == 2 and v == "hold" and p.event == "ready" then
+                if s.resume then return stop("repeated_hold") end
+                s.resume = DotaTime() + 1.2
+                log("hold", p.n)
             elseif id == 2 and v == "blink" and p.event == "ready" and not s.jumped then
                 local dagger = b:GetItemInSlot(0)
                 if not usable(b,q,u) or not dagger:IsFullyCastable() or GetUnitToUnitDistance(b,u) > 1050
@@ -98,7 +110,7 @@ local function consume(b, id, q, u)
                 s.cast = true
                 log("sap", p.n)
                 b:Action_UseAbilityOnEntity(q, u)
-            elseif id == 2 and plan == 2 and v == "issued" then
+            elseif not scoring and id == 2 and plan == 2 and v == "issued" then
                 -- Inject a sudden retreat only once a genuine follow order is in flight.
                 stop("danger")
             end
@@ -136,7 +148,7 @@ function Think()
     if s.ended then
         if plan == 3 and elapsed > 7 then
             s.done = true
-            if id == 2 then print("MIND_DUO_END ok") end
+            if id == 2 then print(scoring and "MIND_TACTICS_END ok" or "MIND_DUO_END ok") end
         end
         return
     end
@@ -151,7 +163,9 @@ function Think()
         local taunt = u and u:HasModifier("modifier_axe_berserkers_call")
         if id == 2 then
             local dagger = b:GetItemInSlot(0)
-            if not s.jumped and not s.pending.ready and usable(b,q,u) and dagger:IsFullyCastable() then
+            if not s.jumped and not s.pending.ready and usable(b,q,u) and dagger:IsFullyCastable()
+                and (not s.resume or t >= s.resume) and GetUnitToUnitDistance(b,u) >= 600
+                and GetUnitToUnitDistance(b,u) <= 1050 then
                 send("ready")
             elseif s.jumped and not s.call and dagger:GetCooldownTimeRemaining() > 0 then
                 if RealTime() >= s.deadline or not usable(b,q,u)
@@ -163,8 +177,16 @@ function Think()
                 and b:HasModifier("modifier_axe_berserkers_call_armor") then
                 s.hit = true
                 send("hit")
-            elseif s.hit and plan == 2 and not s.pending.status then send("status") end
-        elseif not s.ready and usable(b,q,u) and GetUnitToUnitDistance(b,u) <= q:GetCastRange() then
+            elseif not scoring and s.hit and plan == 2 and not s.pending.status then send("status") end
+        elseif scoring and not taunt and not s.cast and not s.pending.ready
+            and (not s.readyTime or t - s.readyTime >= 0.10)
+            and GetUnitToUnitDistance(b,u) <= q:GetCastRange()
+            and not b:IsSilenced() and not b:IsStunned() and not u:IsInvulnerable()
+            and not u:IsMagicImmune() and b:GetMana() >= q:GetManaCost()
+            and (q:IsFullyCastable() or q:GetCooldownTimeRemaining() > 0) then
+            s.readyTime = t
+            send("ready")
+        elseif not scoring and not s.ready and usable(b,q,u) and GetUnitToUnitDistance(b,u) <= q:GetCastRange() then
             s.ready = true
             send("ready")
         elseif s.cast then
@@ -172,7 +194,7 @@ function Think()
                 s.effect = true
                 send("cooldown")
             end
-        elseif taunt and not s.pending.check then send("check")
+        elseif taunt and not s.pending.check and (not scoring or canFollow(b,q,u)) then send("check")
         elseif s.pending.check and not s.pending.status then
             if not s.last or RealTime()-s.last >= 0.016 then
                 s.last = RealTime()

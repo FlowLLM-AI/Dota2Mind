@@ -9,6 +9,22 @@ if IsServer and IsServer() and ListenToGameEvent and not D2MDuoSetup then
         assert(bane:GetUnitName() == "npc_dota_hero_bane")
         FindClearSpaceForUnit(bane, Vector(-1950, 850, 0), true)
         print("MIND_DUO_SETUP 1 bane")
+        if D2MScoring then
+            -- Change real skill availability, never tell the policy the intended choice.
+            local index = 1
+            bane:SetContextThink("D2MReady", function()
+                local t = GameRules:GetDOTATime(false, false)
+                if t >= (index == 1 and 26 or 51) then
+                    local skill = assert(bane:FindAbilityByName("bane_brain_sap"))
+                    skill:StartCooldown(index == 1 and 3.3 or 5.5)
+                    print(string.format("MIND_CD %d %.3f", index, t))
+                    index = index + 1
+                    if index > 2 then return nil end
+                end
+                return 0.03
+            end, 0)
+            return
+        end
         -- In the third trial remove the target after Call, while a reply is in flight.
         local since
         target:SetContextThink("D2MLost", function()

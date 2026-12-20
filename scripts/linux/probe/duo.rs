@@ -1,12 +1,16 @@
 //! Single-match two-hero experiment. Only one active plan, no shared state across games.
 mod http;
+mod tactics;
 use std::{env, io, net::TcpListener, thread, time::Duration};
 
 #[derive(Default)]
 struct Plan {
     id: u32,
     last: [u32; 3],
+    scoring: bool,
     support: bool,
+    eta: Option<(u32, u32)>,
+    held: Option<u32>,
     started: bool,
     hit: bool,
     issued: bool,
@@ -24,6 +28,12 @@ impl Plan {
         if parts.next()? != "6" { return None; }
         let event = parts.next()?.strip_prefix('"')?.strip_suffix('"')?;
         let header = format!("{prefix}{player},{seq},{id},6,");
+        let observation = if self.scoring && event == "ready" {
+            let time = parts.next()?.parse::<u32>().ok()?;
+            let cd = parts.next()?.parse::<u32>().ok()?;
+            if cd > 60000 || (player == 2 && cd != 0) { return None; }
+            Some((time, cd))
+        } else { None };
         if !(1..=2).contains(&player) || !(1..=3).contains(&id)
             || id < self.id || id > self.id + 1 || seq <= self.last[player]
             || !body.starts_with(&header) || parts.next().is_some() { return None; }
@@ -34,7 +44,7 @@ impl Plan {
         }
         if id != self.id {
             if event != "ready" { return None; }
-            *self = Plan { id, last: self.last, ..Plan::default() };
+            *self = Plan { id, last: self.last, scoring: self.scoring, ..Plan::default() };
         }
         self.last[player] = seq;
         if event == "cancel" { self.revoked = true; }
@@ -42,6 +52,28 @@ impl Plan {
             "stop"
         } else {
             match (player, event) {
+                (1, "ready") if self.scoring => {
+                    if observation?.0 >= self.eta.unwrap_or_default().0 { self.eta = observation; }
+                    "wait"
+                }
+                (2, "ready") if self.scoring => {
+                    let (now, _) = observation?;
+                    match self.eta {
+                        Some((sample, cd)) if !self.started && sample <= now && now - sample <= 500
+                            && self.held.map_or(true, |t| sample > t && now - t >= tactics::WAIT) => {
+                            let ready = cd.saturating_sub(now - sample);
+                            let (action, trace) = tactics::decide(ready, self.held.is_none());
+                            println!("score {id} {seq} {now} {sample} {cd} {trace}");
+                            match action {
+                                "blink" => self.started = true,
+                                "hold" => self.held = Some(now),
+                                _ => self.revoked = true,
+                            }
+                            action
+                        }
+                        _ => "wait",
+                    }
+                }
                 (1, "ready") => { self.support = true; "wait" }
                 (2, "ready") if self.support && !self.started => { self.started = true; "blink" }
                 (2, "hit") if self.started => { self.hit = true; "ack" }
@@ -52,7 +84,7 @@ impl Plan {
             }
         };
         // Inject transport delay only after making the decision.
-        let delay = if id > 1 && action == "follow" { 105 } else { 0 };
+        let delay = if !self.scoring && id > 1 && action == "follow" { 105 } else { 0 };
         println!("decision {id} {player} {seq} \"{event}\" {action} {delay}");
         Some((format!("{header}\"{action}\",150]"), delay))
     }
@@ -60,8 +92,12 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
+    if run == "--replay" { return tactics::replay(); }
+    let scoring = env::args().nth(2).as_deref() == Some("--tactics");
+    if run == "--build" { println!("{}", tactics::BUILD); return Ok(()); }
+    if scoring { assert_eq!(env::args().nth(3).as_deref(), Some(tactics::BUILD)); }
     let listener = TcpListener::bind("127.0.0.1:4101")?;
-    let mut plan = Plan::default();
+    let mut plan = Plan { scoring, ..Plan::default() };
     println!("ready {run}");
     for socket in listener.incoming() {
         let stream = socket?;
@@ -121,5 +157,41 @@ mod tests {
         request(&mut p, 1, 1, 1, "ready", "wait");
         assert!(p.handle(r#"[1,"match",2,1,1,1,6,"cancel"]"#, "match").is_none());
         assert!(!p.revoked);
+    }
+}
+
+#[cfg(test)]
+mod scoring_tests {
+    use super::*;
+
+    fn observed(p: &mut Plan, player: u32, seq: u32, game: u32, cd: u32, intent: &str) {
+        let header = format!("[1,\"match\",2,{player},{seq},1,6,");
+        let (reply, delay) = p.handle(&format!("{header}\"ready\",{game},{cd}]"), "match").unwrap();
+        assert_eq!(reply, format!("{header}\"{intent}\",150]"));
+        assert_eq!(delay, 0);
+    }
+
+    #[test]
+    fn same_plan_changes_with_cooldown() {
+        for (cd, action) in [(0, "blink"), (2300, "hold"), (4500, "stop")] {
+            let mut p = Plan { scoring: true, ..Plan::default() };
+            observed(&mut p, 1, 1, 2000, cd, "wait");
+            observed(&mut p, 2, 1, 2000, 0, action);
+        }
+    }
+
+    #[test]
+    fn no_stale_support_or_automatic_blink_after_hold() {
+        let mut p = Plan { scoring: true, ..Plan::default() };
+        observed(&mut p, 2, 1, 2000, 0, "wait");
+        observed(&mut p, 1, 1, 2010, 0, "wait");
+        observed(&mut p, 2, 2, 2001, 0, "wait");
+        observed(&mut p, 2, 3, 2511, 0, "wait");
+        observed(&mut p, 1, 2, 2600, 2300, "wait");
+        observed(&mut p, 2, 4, 2600, 0, "hold");
+        observed(&mut p, 1, 3, 3700, 2300, "wait");
+        observed(&mut p, 2, 5, 3799, 0, "wait");
+        observed(&mut p, 2, 6, 3800, 0, "stop");
+        observed(&mut p, 1, 4, 4000, 0, "stop");
     }
 }

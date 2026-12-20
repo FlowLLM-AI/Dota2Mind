@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -18,7 +18,7 @@ while (( $# )); do
             lineup=team
             hz=$2
             shift ;;
-        --regression|--swapped|--api|--native|--actions|--blink|--duo|--decision)
+        --regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--decision)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
         --full) mode=full ;;
@@ -34,9 +34,9 @@ done
 if [[ $lineup == api && $mode == full ]]; then usage; fi
 isolated=no
 if [[ $lineup == team ]]; then scale=${scale:-2}; fi
-if [[ $lineup == duo ]]; then scale=${scale:-4}; fi
+if [[ $lineup == duo || $lineup == tactics ]]; then scale=${scale:-4}; fi
 scale=${scale:-32}
-if [[ $lineup == native || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == team ]]; then
+if [[ $lineup == native || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
     isolated=yes
     if [[ $mode == full || $profile == aggressive ]]; then usage; fi
 fi
@@ -71,10 +71,10 @@ if [[ $isolated == yes ]]; then
         echo "$hz" > "$d/hz"
         printf 'return {run="%s", hz=%s, seconds=300}\n' "${d##*/}" "$hz" > "$d/vscripts/bots/team_config.lua"
         cp "$here/probe/team.lua" "$d/vscripts/bots/ability_item_usage_generic.lua"
-    elif [[ $lineup == duo ]]; then
+    elif [[ $lineup == duo || $lineup == tactics ]]; then
         cp "$here/probe/duo.lua" "$d/vscripts/bots/bot_generic.lua"
-        printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/run_id.lua"
-        printf '\n' >> "$d/vscripts/game/gameinit.lua"
+        printf 'return {run="%s", mode="%s"}\n' "${d##*/}" "$lineup" > "$d/vscripts/bots/run_id.lua"
+        printf '\nlocal D2MScoring = %s\n' "$([[ $lineup == tactics ]] && echo true || echo false)" >> "$d/vscripts/game/gameinit.lua"
         cat "$here/probe/blink_setup.lua" "$here/probe/duo_setup.lua" >> "$d/vscripts/game/gameinit.lua"
     elif [[ $lineup == actions ]]; then
         cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
@@ -106,8 +106,14 @@ echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
-elif [[ $lineup == decision || $lineup == duo || $lineup == team ]]; then
-    "$compiler" --edition=2021 -O "$here/probe/$lineup.rs" -o "$d/$lineup"
+elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
+    src=$lineup
+    if [[ $lineup == tactics ]]; then src=duo; fi
+    "$compiler" --edition=2021 -O "$here/probe/$src.rs" -o "$d/$lineup"
+    if [[ $lineup == tactics && $(<"$d/build-id") != "$("$d/tactics" --build)" ]]; then
+        echo "Recalibrate tactics for this Dota build." >&2
+        exit 1
+    fi
 fi
 # shellcheck disable=SC2016
 "${runner[@]}" run --pull=never --rm --name "d2m-${d##*/}" --network none --init \
@@ -120,8 +126,10 @@ fi
         if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
-            if [[ $LINEUP == duo ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
-            if [[ $LINEUP == team || $LINEUP == duo ]]; then
+            if [[ $LINEUP == duo || $LINEUP == tactics ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
+            if [[ $LINEUP == tactics ]]; then
+                /case/tactics "$MATCH_ID" --tactics "$(cat /case/build-id)" >/case/tactics.log 2>&1 &
+            elif [[ $LINEUP == team || $LINEUP == duo ]]; then
                 "/case/$LINEUP" "$MATCH_ID" >"/case/$LINEUP.log" 2>&1 &
             elif [[ $LINEUP == decision ]]; then
                 (
@@ -183,7 +191,11 @@ if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"
 fi
 if [[ $isolated == yes ]]; then
-    python3 -I "$here/probe/${lineup}_report.py" "$d/stdout.log" | tee "$d/summary.txt"
+    if [[ $lineup == tactics ]]; then
+        python3 -I "$here/probe/tactics_report.py" "$d/tactics" "$d" | tee "$d/summary.txt"
+    else
+        python3 -I "$here/probe/${lineup}_report.py" "$d/stdout.log" | tee "$d/summary.txt"
+    fi
 else
     awk -v lineup="$lineup" -f "$here/probe/verify.awk" "$d/stdout.log" | tee "$d/summary.txt"
 fi
