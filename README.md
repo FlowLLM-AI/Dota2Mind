@@ -8,6 +8,8 @@ Dota2Mind aims to coordinate five heroes in a local Dota 2 lobby. Lua handles im
 
 [中文设计文档](docs/design.md) · [01 · Bot API](docs/01-bot-api.md) · [02 · 框架与决策](docs/02-architecture.md) · [03 · 元数据与更新](docs/03-metadata.md) · [04 · 对战环境](docs/04-simulation.md) · [05 · 评测与复盘](docs/05-evaluation.md) · [06 · 脚本演进](docs/06-evolution.md) · [07 · 战斗计算](docs/07-combat-engine.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
 
+A [full-match observer](docs/shadow.md) checks Rust forecasts for Brain Sap, Culling Blade, teammate follow-up and incoming damage against server events. OpenHyperAI retains control of all ten heroes.
+
 ## How a decision works
 
 Imagine Axe is close enough to initiate a fight. The team needs to decide whether to engage, wait for an ally, or retreat. Rust compares those options using what the team can see. Lua checks the actual target, range, cooldowns and danger again before committing.

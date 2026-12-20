@@ -1,7 +1,7 @@
 # Only match replies to requests issued during the actual match.
 BEGIN {
     split("antimage bane bristleback jakiro shadow_shaman kez lycan legion_commander mirana disruptor", roster)
-    if (lineup == "api") roster[3] = "axe"
+    if (lineup == "api" || lineup == "shadow") roster[3] = "axe"
 }
 /DOTA_GAMERULES_STATE_GAME_IN_PROGRESS/ { active = 1 }
 /Script Runtime Error|Script Compile Error|MIND_ERROR|FATAL ERROR|[Ee]rror loading script/ { errors++ }
@@ -60,7 +60,7 @@ $1 == "MIND_TICK" {
         gameSeconds = $5 - startGame
         realSeconds = $9 - startReal
     }
-    if (lineup == "regression" || lineup == "swapped" || lineup == "api") {
+    if (lineup == "regression" || lineup == "swapped" || lineup == "api" || lineup == "shadow") {
         slot = ($3 + (lineup == "swapped" ? 5 : 0)) % 10 + 1
         if ($3 > 9 || $2 != ($3 < 5 ? 2 : 3) || $4 != "npc_dota_hero_" roster[slot]) wrong++
     }

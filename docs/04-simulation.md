@@ -2,7 +2,7 @@
 
 [设计文档](design.md) · [Linux 运行步骤](../scripts/linux/README.md) · [安装与加速实测](linux-validation.md) · [逐局结果](full-matches.md) · [05 · 评测与复盘](05-evaluation.md) · [问题与修复](openhyperai-compatibility.md)
 
-**Linux 真实对战的 P0 已通过。** 截至 2026-12-20，已用 OpenHyperAI 自动完成开局、判胜、换边重开和四路并发。Rust 目前只回显请求。断连后能否继续决策、动作是否过期以及长期稳定性仍需单独验证。
+**Linux 真实对战的 P0 已通过。** 截至 2026-12-20，已用 OpenHyperAI 自动完成开局、判胜、换边重开和四路并发。原有换边实验使用 Rust 回显服务。独立的[旁观实验](shadow.md)还会实时估计伤害，保留 OpenHyperAI 的操作权。断连后能否继续决策、动作是否过期以及长期稳定性仍需单独验证。
 
 ## 实验范围
 

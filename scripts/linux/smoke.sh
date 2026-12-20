@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -49,7 +49,7 @@ while (( $# )); do
             lineup=team
             hz=$2
             shift ;;
-        --regression|--swapped|--api|--native|--actions|--dynamic|--damage|--blink|--duo|--tactics|--decision)
+        --regression|--swapped|--shadow|--api|--native|--actions|--dynamic|--damage|--blink|--duo|--tactics|--decision)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
         --full) mode=full ;;
@@ -65,6 +65,7 @@ done
 if [[ $grave == true && $lineup != damage ]]; then usage; fi
 if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
+if [[ $lineup == shadow && ( $mode != full || $profile != standard ) ]]; then usage; fi
 isolated=no
 if [[ $lineup == team ]]; then scale=${scale:-2}; fi
 observe=no
@@ -156,6 +157,17 @@ if [[ $isolated == yes ]]; then
 else
     cp -a src/oha-cb814c6/bots "$d/vscripts/"
     cp -a src/oha-cb814c6/game/. "$d/vscripts/game/"
+    if [[ $lineup == shadow ]]; then
+        cp "$here/probe/shadow.lua" "$d/vscripts/bots/mind_shadow.lua"
+        # Pin the offline comparison before either team has seen the first tick.
+        (
+            cd "$here/probe"
+            date -u
+            echo "${d##*/} last tick 0"
+            sha256sum shadow_holdout.py
+            cat shadow_holdout.py
+        ) > "$d/holdout-plan.txt"
+    fi
 fi
 echo "$lineup" > "$d/lineup"
 echo "$scale" > "$d/timescale"
@@ -168,11 +180,12 @@ echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
-elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $observe == yes || $lineup == team ]]; then
+fi
+if [[ $lineup == decision || $lineup == duo || $lineup == tactics || $observe == yes || $lineup == team || $lineup == shadow ]]; then
     src=$lineup
-    if [[ $lineup == tactics || $observe == yes ]]; then src=duo; fi
+    if [[ $lineup == tactics || $observe == yes || $lineup == shadow ]]; then src=duo; fi
     "$compiler" --edition=2021 -O "$here/probe/$src.rs" -o "$d/$lineup"
-    if [[ $lineup == tactics || $observe == yes ]]; then
+    if [[ $lineup == tactics || $observe == yes || $lineup == shadow ]]; then
         if [[ $(<"$d/build-id") != "$("$d/$lineup" --build)" ]]; then
             echo "Recalibrate for this Dota build." >&2
             exit 1
@@ -224,6 +237,10 @@ fi
         else
             lua5.2 /probe/stage.lua "$LINEUP" "$MODE" "$PROFILE" || exit 1
             /case/echo >/case/echo.log 2>&1 &
+            if [[ $LINEUP == shadow ]]; then
+                luac5.2 -p /case/vscripts/bots/mind_shadow.lua || exit 1
+                /case/shadow --shadow-live >/case/shadow.log 2>&1 &
+            fi
         fi
         limit=135
         if [[ $LINEUP == team ]]; then limit=490; fi
@@ -269,7 +286,11 @@ fi
         if [[ $ISOLATED == yes && $LINEUP != native && $rc == 143 ]]; then exit 0; fi
         if [[ $rc != 124 ]]; then exit "$rc"; fi'
 if [[ $mode == full ]]; then
-    exec python3 -I "$here/probe/match.py" "$d"
+    python3 -IB "$here/probe/match.py" "$d"
+    if [[ $lineup == shadow ]]; then
+        python3 -IB "$here/probe/shadow_report.py" "$d/shadow" "$d" --save
+    fi
+    exit 0
 fi
 if [[ $isolated == yes ]]; then
     if [[ $observe == yes ]]; then

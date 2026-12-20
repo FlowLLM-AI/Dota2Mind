@@ -7,6 +7,7 @@ mod damage;
 #[path = "../../../crates/combat/src/lib.rs"]
 mod combat;
 mod combo;
+mod shadow;
 mod observations;
 use facts::Mode;
 mod http;
@@ -146,6 +147,7 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
+    if run == "--shadow-live" { return shadow::serve(&facts::verified_table(&Mode::Live)?); }
     let live: Option<observations::Estimate> = match env::args().nth(2).as_deref() {
         Some("--dynamic-live") => Some(dynamic::estimate),
         Some("--combo-live") => Some(combo::estimate),
@@ -159,6 +161,7 @@ fn main() -> io::Result<()> {
         "--dynamic" => Some(dynamic::estimate),
         "--damage" => Some(damage::estimate),
         "--combo" => Some(combo::estimate),
+        "--shadow" => Some(shadow::estimate),
         _ => None,
     };
     if let Some(estimate) = replay {

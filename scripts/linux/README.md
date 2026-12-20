@@ -544,6 +544,36 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 
 在本地运行 `python3 -B scripts/linux/test_series.py` 即可验证胜负采集、阵容校验和并发前置检查，无需安装 Dota 2。要复测已生成的主动推进副本，设置 `run` 为对应的运行目录，执行 `lua5.2 scripts/linux/probe/test-stage.lua "$run/vscripts/bots"`。此测试直接加载本次生成的函数片段，请使用自己运行生成的副本。
 
+<a id="shadow"></a>
+
+### 完整 5v5 战斗预测
+
+```bash
+bash scripts/linux/smoke.sh --shadow --full --timescale 32
+```
+
+每次启动一局，使用标准 OpenHyperAI 和固定阵容。天辉的 1、2 号位分别为祸乱之源、斧王，夜魇 ID 为 5–9。这里的编号是玩家 ID。`--shadow` 需要 `--full`，不能和 `--aggressive`、`--regression` 或 `--swapped` 合用。游戏数据、镜像和元数据要求同上。仅在运行副本里安装观察代码。
+
+原来的回显服务仍监听容器内的 `127.0.0.1:4101`。独立的 Rust 服务在 `4102` 接收可见观测。游戏无需等待它返回。服务器侧的伤害和死亡事件只写入日志。`result.json` 保存完赛和胜方，`shadow.json` 保存预测复核，先分别检查 `probe_ok` 和 `warnings`。`teammate_only_warnings` 单列对非队友调用受限接口的次数。旁观报告失败时已取得的比赛结果仍然保留。具体口径和实测见[完整局复盘](../../docs/shadow.md)。
+
+启动器在开局前把预警规则和 SHA-256 摘要写入 `holdout-plan.txt`。保留完整运行目录。把 `run` 设置为启动日志中 `run=` 后面的路径。下面的命令在项目根目录执行，用当前版本的 Rust 重新核对原局，标准输出为 JSON。可加 `--save` 更新对应目录里的 `shadow.json`。
+
+```bash
+(
+  set -e
+  : "${run:?请设置运行目录}"
+  p=scripts/linux/probe
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/shadow_report.py" "$tmp/trial" "$run"
+)
+```
+
+离线反例可运行 `python3 -B scripts/linux/test_shadow.py`。另用 `(cd scripts/linux/probe && lua test-shadow.lua)` 检查双英雄共享模块下的采样、敌方接口和不回包的情况，均无需安装游戏。`shadow_report.py` 会重新读取引擎日志和运行副本，检查比赛结果、服务器登记的十人阵容、快照和每条已收到的 Rust 回包。把服务器命中结果喂给预测器会破坏评测，因此重算只发送 `MIND_SH_IN` 行。
+
 <a id="evaluation"></a>
 
 ## 8. 评测与复盘

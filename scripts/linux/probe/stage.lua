@@ -58,6 +58,11 @@ patch("ability_item_usage_generic.lua", function(text)
     -- Keep Valve's per-bot callback scope. Never dofile the whole entry point.
     local prefix = assert(changed:match("^(.*\n)return X%s*$"), "Missing generic return")
     local observe = read("/probe/observe.lua")
+    if arg[1] == "shadow" then
+        observe = replace(observe, "local last, count", [[local shadow=require(GetScriptDirectory().."/mind_shadow")
+local last, count]])
+        observe = replace(observe, "local t = DotaTime()", "local t = DotaTime()\n    shadow.tick(bot,t)")
+    end
     if arg[1] == "api" then
         observe = replace(observe, "local last, count", read("/probe/api.lua") .. "\nlocal last, count")
         observe = replace(observe, "local seq = count", "local seq = count\n    sampleAPI(bot, t, seq)")
@@ -117,7 +122,7 @@ for _, file in ipairs({"mode_roam_generic.lua", "FunLib/override_generic/mode_la
     end)
 end
 
-if arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" then
+if arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" or arg[1] == "shadow" then
     patch("hero_selection.lua", function(text)
         local draft = [=[
             local heroes = {
@@ -127,7 +132,7 @@ if arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" then
             local finalPick = "npc_dota_hero_" .. assert(heroes[(id + OFFSET) % 10 + 1])
         ]=]
         local offset = arg[1] == "swapped" and "5" or "0"
-        if arg[1] == "api" then draft = replace(draft, '"bristleback"', '"axe"') end
+        if arg[1] == "api" or arg[1] == "shadow" then draft = replace(draft, '"bristleback"', '"axe"') end
         return replace(text, "local finalPick = PickHeroForBotSlot(i, id)", replace(draft, "OFFSET", offset))
     end)
 end
@@ -155,5 +160,24 @@ end
 if arg[2] == "full" then
     patch("../game/gameinit.lua", function(text)
         return text .. "\n" .. read("/probe/result.lua")
+    end)
+end
+
+if arg[1] == "shadow" then
+    local observer = 'require(GetScriptDirectory().."/mind_shadow").cast'
+    patch("BotLib/hero_bane.lua", function(text)
+        local before = "if abilityWFirstType ~= nil"
+        return replace(text, before, observer .. [[(bot, abilityW, castWTarget,
+            abilityW:GetSpecialValueInt('brain_sap_damage') + talent7Damage)
+        ]] .. before)
+    end)
+    patch("BotLib/hero_axe.lua", function(text)
+        local order = "bot:ActionQueue_UseAbilityOnEntity( abilityR, castRTarget )"
+        return replace(text, order, observer .. [[(bot, abilityR, castRTarget,
+            150 + 100 * abilityR:GetLevel() + (talent5:IsTrained() and talent5:GetSpecialValueInt('value') or 0))
+        ]] .. order)
+    end)
+    patch("../game/gameinit.lua", function(text)
+        return text .. "\n" .. read("/probe/shadow_events.lua")
     end)
 end
