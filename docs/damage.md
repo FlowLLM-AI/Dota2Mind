@@ -1,6 +1,6 @@
 # 伤害结算与斩杀线
 
-[返回 03 · 元数据](03-metadata.md) · [Linux 复测命令](../scripts/linux/README.md#damage)
+[返回 03 · 元数据](03-metadata.md) · [07 · 战斗计算](07-combat-engine.md) · [Linux 复测命令](../scripts/linux/README.md#damage)
 
 **判断能否击杀，要看命中时的生命和保护效果。** 在本轮测试里，200 血、有薄葬的狼人承受 300 点普通纯粹伤害后还剩 1 血。275 血、有薄葬的狼人被一级淘汰之刃斩杀。两种技能不能共用一个“伤害大于生命”的判定。
 

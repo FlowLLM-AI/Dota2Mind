@@ -159,7 +159,7 @@ def inspect_log(lines, lineup, exit_code):
                 p95_ms=sorted(delays)[math.ceil(.95 * len(delays))-1] if delays else None)
 
 
-def summarize(run):
+def summarize(run, *, write=True):
     def field(name):
         return (run / name).read_text().strip()
     lineup = field("lineup")
@@ -169,7 +169,8 @@ def summarize(run):
         result = inspect_log(stream, lineup, code)
     check = subprocess.run(["awk", "-v", "lineup=" + lineup, "-f", str(HERE / "verify.awk"), str(log)],
                            stdout=subprocess.PIPE, universal_newlines=True)
-    (run / "summary.txt").write_text(check.stdout)
+    if write:
+        (run / "summary.txt").write_text(check.stdout)
     scripts, draft = hashes(run / "vscripts")
     start, end = float(field("start")), float(field("end"))
     build = field("build-id")
@@ -184,7 +185,8 @@ def summarize(run):
                   profile=field("profile") if (run / "profile").exists() else "standard",
                   script_sha256=scripts, draft_sha256=draft, engine_exit=code,
                   start=start, end=end, wall_seconds=round(end-start, 3), probe_ok=check.returncode == 0)
-    save(run / "result.json", result)
+    if write:
+        save(run / "result.json", result)
     return result
 
 

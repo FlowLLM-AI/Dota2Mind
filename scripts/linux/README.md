@@ -499,4 +499,32 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 
 在本地运行 `python3 -B scripts/linux/test_series.py` 即可验证胜负采集、阵容校验和并发前置检查，无需安装 Dota 2。要复测已生成的主动推进副本，设置 `run` 为对应的运行目录，执行 `lua5.2 scripts/linux/probe/test-stage.lua "$run/vscripts/bots"`。此测试直接加载本次生成的函数片段，请使用自己运行生成的副本。
 
+<a id="evaluation"></a>
+
+## 8. 评测与复盘
+
+在项目根目录执行，`DOTA2_HOME` 指向上述 Linux 安装目录。以下为已有记录的示例，替换成自己的批次和运行目录即可。前两个命令只读档案，不启动游戏。`roster` 需要 Python 和 awk。`adaptive` 还需 Rust 编译器，会使用当前源码编译回放程序。原局二进制只用于核对摘要。
+
+```bash
+r="${DOTA2_HOME:?请先设置安装目录}/runs"
+out=$(mktemp -d "$DOTA2_HOME/eval-XXXXXXXX")
+python3 -IB scripts/linux/evaluate.py roster \
+  "$r/series-mfsrcho9" "$r/retest-ui9ge74w" > "$out/roster.json"
+
+python3 -IB scripts/linux/evaluate.py adaptive \
+  --pair "$r/smoke-B0LDOszb" "$r/smoke-IJ0xCmwl" \
+  --pair "$r/smoke-xHPrrZtu" "$r/smoke-ybi99h7Q" > "$out/replay.json"
+```
+
+需要新样本时，以下命令实际启动四个隔离局。按参数顺序跑两对，每对同时启动 V2 和 V3，各跑七个场景。资源按同时运行两局预留。重复 `--run 4` 可以在同一请求倍速下增加重复次数。不要和 `--pair` 混用。
+
+```bash
+python3 -IB scripts/linux/evaluate.py adaptive --run 4 --run 8 \
+  > "$out/fresh.json" 2> "$out/launch.log"
+```
+
+- 先看退出码和 `rejected`。证据缺失、配对异常时退出 1。启动或编译失败还需看标准错误，失败批次单独保留。退出 0 只表示证据通过校验，仍要检查脚本健康和收益。
+- `roster` 的 `phases` 分别列出完赛数、脚本与通信通过数、阵容胜局和拒单。`adaptive` 的 `accepted[].cases` 给出首次输入、实际动作序列和伤害明细。`groups` 按构建、倍速、二进制、脚本及可用元数据的组合摘要分组，重新编译导致摘要变化也会单列。
+- 两类报告都保留基线。详见[05 · 评测口径](../../docs/05-evaluation.md)和[06 · 去留规则](../../docs/06-evolution.md)。本地运行 `python3 -B scripts/linux/test_evaluate.py` 可检查反例，无须安装游戏。
+
 [设计文档](../../docs/design.md) · [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) · [Dota 2 Linux 容器参考](https://github.com/Passerby/dota2-env/blob/ef92a74357bf88fe88128cdb0186f9f5291da172/docs/DOCKER.md)
