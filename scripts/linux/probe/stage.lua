@@ -57,7 +57,12 @@ patch("ability_item_usage_generic.lua", function(text)
         end]])
     -- Keep Valve's per-bot callback scope. Never dofile the whole entry point.
     local prefix = assert(changed:match("^(.*\n)return X%s*$"), "Missing generic return")
-    return prefix .. "do\n" .. read("/probe/observe.lua") .. "\nend\nreturn X\n"
+    local observe = read("/probe/observe.lua")
+    if arg[1] == "api" then
+        observe = replace(observe, "local last, count", read("/probe/api.lua") .. "\nlocal last, count")
+        observe = replace(observe, "local seq = count", "local seq = count\n    sampleAPI(bot, t, seq)")
+    end
+    return prefix .. "do\n" .. observe .. "\nend\nreturn X\n"
 end)
 
 -- The sandbox may omit debug. Let the original error handlers return their
@@ -69,6 +74,10 @@ patch("FunLib/aba_global_overrides.lua", function(text)
                 .. ' else orig_print("MIND_FALLBACK traceback_unavailable") end'
         end)
     assert(count == 5, "Unexpected number of traceback sites")
+    if arg[1] == "api" then
+        changed = replace(changed, "orig_GetTeamPlayers = orig_GetTeamPlayers,",
+            "mindNearby = originalGetNearbyHeroes,\n    orig_GetTeamPlayers = orig_GetTeamPlayers,")
+    end
     return changed
 end)
 
@@ -108,7 +117,7 @@ for _, file in ipairs({"mode_roam_generic.lua", "FunLib/override_generic/mode_la
     end)
 end
 
-if arg[1] == "regression" or arg[1] == "swapped" then
+if arg[1] == "regression" or arg[1] == "swapped" or arg[1] == "api" then
     patch("hero_selection.lua", function(text)
         local draft = [=[
             local heroes = {
@@ -118,6 +127,7 @@ if arg[1] == "regression" or arg[1] == "swapped" then
             local finalPick = "npc_dota_hero_" .. assert(heroes[(id + OFFSET) % 10 + 1])
         ]=]
         local offset = arg[1] == "swapped" and "5" or "0"
+        if arg[1] == "api" then draft = replace(draft, '"bristleback"', '"axe"') end
         return replace(text, "local finalPick = PickHeroForBotSlot(i, id)", replace(draft, "OFFSET", offset))
     end)
 end

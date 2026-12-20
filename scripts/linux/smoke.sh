@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -13,8 +13,9 @@ profile=standard
 scale=32
 while (( $# )); do
     case "$1" in
-        --regression) lineup=regression ;;
-        --swapped) lineup=swapped ;;
+        --regression|--swapped|--api)
+            [[ $lineup == normal ]] || usage
+            lineup=${1#--} ;;
         --full) mode=full ;;
         --aggressive) profile=aggressive ;;
         --timescale)
@@ -25,6 +26,7 @@ while (( $# )); do
     esac
     shift
 done
+if [[ $lineup == api && $mode == full ]]; then usage; fi
 base=${DOTA2_HOME:-"$HOME/.local/share/dota2mind"}
 export DOTA2_HOME=$base
 bash "$here/dota.sh" check

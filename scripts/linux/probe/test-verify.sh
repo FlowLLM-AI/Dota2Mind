@@ -47,3 +47,21 @@ for message in "Script Runtime Error" "MIND_ERROR" "FATAL ERROR" \
     { fixture; echo "$message"; } | reject "$message"
 done
 echo "Smoke log fixtures passed."
+
+api_fixture() {
+    fixture | sed 's/bristleback/axe/' | awk '
+        /^MIND_TICK/ {
+            print "MIND_API", $3, $5, "7,hidden 7,hidden 7 0 1 10 0", $3
+            if ($3 == 2) print "MIND_AXE 2 1.00 1 315 true 0.00"
+        }
+        { print }'
+}
+api_verify() { awk -v lineup=api -f verify.awk; }
+api_fixture | api_verify
+for change in '/^MIND_AXE/d' '/^MIND_API 3 /d' 's/ 10 0 / 10 9 /' 's/7,hidden 7,hidden/7,hidden 7/'; do
+    if api_fixture | sed "$change" | api_verify >/dev/null; then
+        echo "Unexpected API pass: $change" >&2
+        exit 1
+    fi
+done
+echo "API fixtures passed."

@@ -114,6 +114,14 @@ bash scripts/linux/probe/test-verify.sh  # 离线，不需要 Steam 或 Docker
 awk -v lineup="$(cat "$run/lineup")" -f scripts/linux/probe/verify.awk "$run/stdout.log"
 ```
 
+### 斧王 API 对照
+
+在相同环境运行 `bash scripts/linux/smoke.sh --api`。可用 `--timescale` 指定倍速。此模式限时 135 秒，不能与 `--full`、`--regression` 或 `--swapped` 混用。它使用固定阵容，2 号玩家改用斧王。采样本身不下达动作。见 [01 的实测与待验收项](../../docs/01-bot-api.md#checks)。
+
+- `MIND_API` 依次记录玩家 ID、游戏秒、原函数结果、同名方法结果、J 层结果、队列长度、技能采样序号、物品回调计数、物品回调看到的上次技能采样序号、写入该状态的玩家 ID。
+- 结果以逗号分隔，数字为玩家 ID，后缀 `i` 表示无敌。`-` 表示空表，`nil` 表示没有取得表，`null`、`hidden`、`dead` 分别表示失效、不可见、死亡。
+- `MIND_AXE` 依次记录玩家 ID、游戏秒、吼的等级、半径、能否施放和剩余冷却秒数。没有观测到已学会的吼或可见敌人、原函数与同名方法在本次查询中不一致、回调序号未对齐，均无法通过该测试。J 层主动筛选的差异单独统计。
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。

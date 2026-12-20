@@ -6,7 +6,7 @@ Dota2Mind aims to coordinate five heroes in a local Dota 2 lobby. Lua handles im
 
 **Status · Environment validation.** The [Linux runner](scripts/linux/README.md) plays headless OpenHyperAI 5v5 matches, records winners, swaps lineups and checks parallel throughput. Rust echoes in-game requests. Team planning and autonomous Dota2Mind heroes are still in development.
 
-[中文设计文档](docs/design.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
+[中文设计文档](docs/design.md) · [01 · Bot API](docs/01-bot-api.md) · [04 · 对战环境](docs/04-simulation.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
 
 ## How a decision works
 
