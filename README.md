@@ -4,13 +4,22 @@
 
 Dota2Mind aims to coordinate five heroes in a local Dota 2 lobby. Lua handles immediate actions inside the game. A local Rust process evaluates team plans and compares possible outcomes across CPU cores.
 
-**Status · Environment validation.** The [Linux runner](scripts/linux/README.md) plays headless OpenHyperAI 5v5 matches, records winners, swaps lineups and checks parallel throughput. In a separate [Axe test](docs/01-bot-api.md#decision), Rust decides whether to initiate or retreat. A [ten-hero experiment](docs/02-architecture.md#bridge) verifies shared team plans without issuing orders. A [two-hero test](docs/02-architecture.md#duo) verifies that Bane follows Axe’s taunt and cancels on retreat or loss of vision. A [timing experiment](docs/02-architecture.md#tactics) uses Brain Sap’s cooldown to choose whether Axe jumps now, waits or retreats.
+[中文设计索引](docs/design.md) · [实验记录](docs/experiments/README.md) · [Linux 运行指南](scripts/linux/README.md) · [Issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
 
-[中文设计文档](docs/design.md) · [01 · Bot API](docs/01-bot-api.md) · [02 · 框架与决策](docs/02-architecture.md) · [03 · 元数据与更新](docs/03-metadata.md) · [04 · 对战环境](docs/04-simulation.md) · [05 · 评测与复盘](docs/05-evaluation.md) · [06 · 脚本演进](docs/06-evolution.md) · [07 · 战斗计算](docs/07-combat-engine.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
+**Status · Controlled execution and live evaluation.** The [Linux runner](scripts/linux/README.md) plays headless 5v5 matches, records winners and swaps lineups. OpenHyperAI controls the heroes in full matches. A [read-only observer](docs/experiments/shadow.md) compares Rust forecasts with actual damage and death events.
 
-A [full-match observer](docs/shadow.md) checks Rust forecasts for Brain Sap, Culling Blade, teammate follow-up and incoming damage against server events. OpenHyperAI retains control of all ten heroes.
+In isolated trials, [Axe](docs/01-bot-api.md#decision) follows Rust instructions and handles disconnects. [Axe and Bane](docs/02-architecture.md#duo) coordinate a follow-up after a confirmed taunt. [Ten heroes](docs/02-architecture.md#bridge) receive team plans without acting on them. Autonomous five-hero control and strategy win-rate comparisons are planned.
 
-## How a decision works
+## 设计专题
+
+| 从哪里开始 | 设计文档 |
+| --- | --- |
+| 读取游戏和组织计算 | [01 · Bot API](docs/01-bot-api.md) · [02 · 架构与多核决策](docs/02-architecture.md) · [03 · 元数据与更新](docs/03-metadata.md) |
+| 跑对局和比较版本 | [04 · 对战环境](docs/04-simulation.md) · [05 · 评测与复盘](docs/05-evaluation.md) · [06 · 脚本演进](docs/06-evolution.md) |
+| 计算战斗后果与建立感知 | [07 · Rust 战斗计算](docs/07-combat-engine.md) · [08 · 世界状态](docs/08-world-state.md) |
+| 从一个英雄到一支队伍 | [09 · 英雄行为](docs/09-hero-strategy.md) · [10 · 团队战术](docs/10-team-strategy.md) |
+
+## How the proposed decision loop works
 
 Imagine Axe is close enough to initiate a fight. The team needs to decide whether to engage, wait for an ally, or retreat. Rust compares those options using what the team can see. Lua checks the actual target, range, cooldowns and danger again before committing.
 
@@ -30,6 +39,8 @@ flowchart LR
 
 ## Development plan
 
+See the [acceptance criteria](docs/design.md#p0) for each milestone.
+
 | Milestone | What it should demonstrate |
 | --- | --- |
 | P0 · Bridge | One hero exchanges messages with Rust and keeps acting through timeouts. |
@@ -41,4 +52,6 @@ flowchart LR
 
 Dota2Mind 的目标是让五个机器人在 Dota 2 本地房间里配合打完整局比赛。Lua 负责读取局面、执行动作和紧急避险，Rust 负责团队决策和多核并行推演。
 
-目前已在 Linux 上跑通 OpenHyperAI 无界面 5v5 自动结算、换边和多实例测试。[斧王测试](docs/01-bot-api.md#decision)验证了 Rust 下发进攻与撤退意图、Lua 处理过期响应和断连。[十人测试](docs/02-architecture.md#bridge)验证了双方分队共享集合建议。[双人测试](docs/02-architecture.md#duo)验证了斧王控住目标后队友跟进，以及撤退和失去视野时取消旧指令。[先手评分](docs/02-architecture.md#tactics)已在双人场景中根据技能冷却选择立即跳、等待或撤退。五人实战仍在开发。详见[完整对战实测](docs/full-matches.md)和[设计文档](docs/design.md)。
+目前 Linux 已跑通无界面 5v5、自动结算、阵容互换和四路并发。完整局由 OpenHyperAI 操作，Rust 旁观记录。[阵容换边](docs/experiments/full-matches.md)验证运行能力，[旁观复盘](docs/experiments/shadow.md)衡量预测效果。两项都不能证明 Rust 接管后会提高胜率。
+
+第一次复现可从[安装与加速记录](docs/experiments/linux-validation.md)开始。只想了解一次跳吼如何从观测走到动作，可以直接读[计划 42](docs/02-architecture.md#receipts)。

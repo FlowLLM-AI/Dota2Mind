@@ -1,8 +1,33 @@
 # Linux 运行环境
 
-[本次验证记录与已知问题](../../docs/linux-validation.md) · [设计文档](../../docs/design.md)
+[本次验证记录与已知问题](../../docs/experiments/linux-validation.md) · [设计文档](../../docs/design.md)
 
 用普通用户在 x86_64 Linux 上运行。需要 Bash、Docker、curl、tar 和 flock。脚本优先使用当前用户的 Docker 权限，也支持免密 `sudo docker`。容器内以当前 UID 运行 SteamCMD。游戏资源、登录缓存与 Git 仓库分开。
+
+## 按任务选命令
+
+首次部署按第 1–6 节顺序走。已有环境先在项目根目录确认 `DOTA2_HOME`。下面每行是一个独立任务，同一节中的不同倍速和模式可以按需选用。
+
+| 目的 | 入口 | 会开新局吗 |
+| --- | --- | --- |
+| 核对本机安装 | [安装检查](#installation)中的 `dota.sh check` | 不会。检查通过后还需进游戏验证回包 |
+| 只检查脚本逻辑 | [离线测试](#offline) | 不会。无需登录 Steam |
+| 确认 Lua 能收到 Rust 回包 | [短局](#smoke)中的 `smoke.sh --regression` | 会。只验证通信和脚本运行 |
+| 观察两个英雄按计划施法 | [双人场景](#duo) | 会。使用隔离场景 |
+| 采集胜负、换边、测并发 | [完整对局](#full) | 会。先跑一局，再选串行或并行批次 |
+| 检查战斗预测 | [旁观模式](#shadow) | `--shadow --full` 会开局。已有日志用 `shadow_report.py` 离线重算 |
+| 核对阵容或比较场景 | [评测与复盘](#evaluation) | `roster` 和 `adaptive --pair` 只读档案。`adaptive --run` 会启动新局 |
+
+<a id="offline"></a>
+
+### 离线测试
+
+在仓库根目录运行。第一条检查 赛果和评测报告的处理逻辑，第二条检查启动日志的判断逻辑。两者都不验证当前游戏构建是否兼容。
+
+```bash
+python3 -B -m unittest discover -s scripts/linux -p 'test_*.py'
+bash scripts/linux/probe/test-verify.sh
+```
 
 ## 1. 获取项目，确认数据盘
 
@@ -22,6 +47,8 @@ df -h /mnt3
 ```
 
 先确认有权限使用所选目录，磁盘能容纳游戏、安装暂存文件、日志和实验数据。已有数据根目录须归自己所有且权限为 `700`。不设置变量时脚本默认使用 `$HOME/.local/share/dota2mind`。
+
+<a id="installation"></a>
 
 ## 2. 准备镜像和安装游戏
 
@@ -87,9 +114,11 @@ tmux ls  # 仅当使用了 tmux 时需要
 
 该测试不需要 Steam 登录。它只覆盖串行 HTTP 传输。游戏里的异步回调、并发、动作执行和超时降级需要另外在对局中测量。
 
+<a id="smoke"></a>
+
 ## 6. 在真实游戏中验证回包
 
-完成安装并准备好 OpenHyperAI 快照和 Rust 编译器后，保持同一个 `DOTA2_HOME`，在项目根目录任选一种方式启动。回归测试使用[固定阵容](../../docs/openhyperai-compatibility.md)，便于复查敌法师和 Kez。
+完成安装并准备好 OpenHyperAI 快照和 Rust 编译器后，保持同一个 `DOTA2_HOME`，在项目根目录任选一种方式启动。回归测试使用[固定阵容](../../docs/experiments/openhyperai-compatibility.md)，便于复查敌法师和 Kez。
 
 ```bash
 bash scripts/linux/smoke.sh --regression  # 指定 10 个玩家位的英雄
@@ -101,7 +130,7 @@ bash scripts/linux/smoke.sh --regression --timescale 16  # 手动指定倍速
 
 容器禁用外网，Rust 只监听容器内的回环地址。Lua 在原技能回调后约每 10 个游戏秒发送阵营、玩家编号和序号，逐条核对返回内容。采样不会下达额外动作。游戏进程限时 135 秒，到时退出码为 124。用外层脚本的退出码判断验收结果，0 表示通过。
 
-默认请求 32 倍速。`--timescale` 接受正整数，设为 1 可按原速运行。以输出的 `Observed speed` 为准，计算方式为开局后首尾采样的 `DotaTime()` 差除以 `RealTime()` 差。选人和加载单独耗时，完整运行的平均速度还会受它们影响。参见[倍速实测](../../docs/linux-validation.md)。
+默认请求 32 倍速。`--timescale` 接受正整数，设为 1 可按原速运行。以输出的 `Observed speed` 为准，计算方式为开局后首尾采样的 `DotaTime()` 差除以 `RealTime()` 差。选人和加载单独耗时，完整运行的平均速度还会受它们影响。参见[倍速实测](../../docs/experiments/linux-validation.md)。
 
 [验收脚本](probe/verify.awk) 要求正式开局后双方各 5 个玩家都有匹配回包。漏回、重复、错配、固定阵容不符，或全窗口出现脚本异常、跨单位调用、读取不可见目标等警告均判失败。赛前发出、开局后才收到的回包不计入正式样本。限时截断的未完成请求也会导致失败，需看日志判断原因。通过不代表完赛或策略有效。
 
@@ -263,7 +292,7 @@ bash scripts/linux/smoke.sh --damage --timescale 8
 bash scripts/linux/smoke.sh --damage --grave --timescale 8
 ```
 
-前七轮由服务端注入指定类型和数值的伤害，后三轮由服务端让斧王实际使用一级淘汰之刃。机器人负责事前观测和请求预测。Rust 返回值不会改变测试动作。详见[伤害验证与限制](../../docs/damage.md)。
+前七轮由服务端注入指定类型和数值的伤害，后三轮由服务端让斧王实际使用一级淘汰之刃。机器人负责事前观测和请求预测。Rust 返回值不会改变测试动作。详见[伤害验证与限制](../../docs/experiments/damage.md)。
 
 保留运行目录中的 `build-id`、`lineup`、`grave`、`numbers.tsv`、`stdout.log`、`damage.log` 和 `summary.txt`。报告的 `hits` 行依次为原始值、格挡分支、未格挡分支、魔法和纯粹伤害，末列是八次物理伤害中落入较低分支的次数。`fresh_pipe` 行记录原始值、两段穿盾伤害和剩余护盾。`grave` 区分结算值和实际扣血。`blade` 记录阈值、是否斩杀和命中瞬间剩余生命，`cd` 为稍后采样到的冷却。
 
@@ -510,6 +539,8 @@ python3 -B scripts/linux/probe/test_team.py
 )
 ```
 
+<a id="full"></a>
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。
@@ -554,7 +585,7 @@ bash scripts/linux/smoke.sh --shadow --full --timescale 32
 
 每次启动一局，使用标准 OpenHyperAI 和固定阵容。天辉的 1、2 号位分别为祸乱之源、斧王，夜魇 ID 为 5–9。这里的编号是玩家 ID。`--shadow` 需要 `--full`，不能和 `--aggressive`、`--regression` 或 `--swapped` 合用。游戏数据、镜像和元数据要求同上。仅在运行副本里安装观察代码。
 
-原来的回显服务仍监听容器内的 `127.0.0.1:4101`。独立的 Rust 服务在 `4102` 接收可见观测。游戏无需等待它返回。服务器侧的伤害和死亡事件只写入日志。`result.json` 保存完赛和胜方，`shadow.json` 保存预测复核，先分别检查 `probe_ok` 和 `warnings`。`teammate_only_warnings` 单列对非队友调用受限接口的次数。旁观报告失败时已取得的比赛结果仍然保留。具体口径和实测见[完整局复盘](../../docs/shadow.md)。
+原来的回显服务仍监听容器内的 `127.0.0.1:4101`。独立的 Rust 服务在 `4102` 接收可见观测。游戏无需等待它返回。服务器侧的伤害和死亡事件只写入日志。`result.json` 保存完赛和胜方，`shadow.json` 保存预测复核，先分别检查 `probe_ok` 和 `warnings`。`teammate_only_warnings` 单列对非队友调用受限接口的次数。旁观报告失败时已取得的比赛结果仍然保留。具体口径和实测见[完整局复盘](../../docs/experiments/shadow.md)。
 
 启动器在开局前把预警规则和 SHA-256 摘要写入 `holdout-plan.txt`。保留完整运行目录。把 `run` 设置为启动日志中 `run=` 后面的路径。下面的命令在项目根目录执行，用当前版本的 Rust 重新核对原局，标准输出为 JSON。可加 `--save` 更新对应目录里的 `shadow.json`。
 
