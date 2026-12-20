@@ -140,6 +140,21 @@ python3 -B scripts/linux/probe/test_native.py  # 离线测试统计逻辑
 
 [报告](probe/native_report.py)核对开局、十人阵容、序号和数据格式。要求每人至少两次采样，两个查询方向都出现可比较的多个目标。脚本报错、越权、视野警告或查询失败导致验收失败。拒单、超距、排序和重复查询差异单独统计，详见 [01 原生实测](../../docs/01-bot-api.md#native-check)。`summary.txt` 中的计数均按查询统计，不能按敌方人数解读。
 
+### 动作队列与斧王施法
+
+```bash
+bash scripts/linux/smoke.sh --actions --timescale 16
+# 用启动时打印的 run 目录复核
+python3 -I scripts/linux/probe/actions_report.py "$run/stdout.log"
+python3 -B scripts/linux/probe/test_actions.py  # 离线测试
+```
+
+依赖与 `--native` 相同。这个模式会在本局副本中用 [actions.lua](probe/actions.lua) 作为 `bot_generic.lua`，只给 2 号斧王下令。禁止与其他阵容、`--full` 或 `--aggressive` 合用。完成标记出现后启动器终止自己的游戏进程，上限 135 秒。倍速过低可能来不及跑完。看外层退出码和 `summary.txt`，未完成的场景不能计为通过。
+
+每行 `MIND_ACTION` 从左至右为场景、采样点、游戏秒、x、y、当前动作、队列、吼的前摇标记、英雄施法标记、吼的护甲效果、剩余冷却秒数、魔法值。队列按索引 0 到 `NumQueuedActions() - 1` 读取，空队列记作 `-`。`start/sent` 包围首次提交，`before/after` 包围干预，另记状态变化、约每 0.1 个游戏秒的位置和最终状态。
+
+[验收脚本](probe/actions_report.py)检查 19 个场景的轨迹、前摇、效果与冷却，拒绝缺少记录、脚本异常、引擎拒单或结果与[当前基线](../../docs/01-bot-api.md#actions)不符的日志。报告中 `before/after` 是队列快照，`path` 是依次进入各目标点 110 范围的记录，`quiet` 表示观察期内未看到吼的护甲和冷却，`fired` 未验证命中敌人。版本升级后先复核原始日志，再决定是否更新预期。
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。

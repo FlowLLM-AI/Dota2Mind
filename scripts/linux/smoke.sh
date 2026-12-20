@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -13,7 +13,7 @@ profile=standard
 scale=32
 while (( $# )); do
     case "$1" in
-        --regression|--swapped|--api|--native)
+        --regression|--swapped|--api|--native|--actions)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
         --full) mode=full ;;
@@ -27,7 +27,11 @@ while (( $# )); do
     shift
 done
 if [[ $lineup == api && $mode == full ]]; then usage; fi
-if [[ $lineup == native && ( $mode == full || $profile == aggressive ) ]]; then usage; fi
+isolated=no
+if [[ $lineup == native || $lineup == actions ]]; then
+    isolated=yes
+    if [[ $mode == full || $profile == aggressive ]]; then usage; fi
+fi
 base=${DOTA2_HOME:-"$HOME/.local/share/dota2mind"}
 export DOTA2_HOME=$base
 bash "$here/dota.sh" check
@@ -37,7 +41,7 @@ exec 9<steam-install.lock
 flock -sn 9 || { echo 'Wait for SteamCMD to exit.' >&2; exit 1; }
 [[ -s game/game/dota/maps/dota.vpk && -s login/linux64/steamclient.so ]] ||
     { echo 'Need dota.vpk and SteamCMD runtime.' >&2; exit 1; }
-[[ $lineup == native || -d src/oha-cb814c6/bots ]] ||
+[[ $isolated == yes || -d src/oha-cb814c6/bots ]] ||
     { echo 'Need OpenHyperAI snapshot.' >&2; exit 1; }
 compiler=${RUSTC:-rustc}
 if [[ -z ${RUSTC:-} && -x runtime/rust/bin/rustc ]]; then compiler=runtime/rust/bin/rustc; fi
@@ -52,9 +56,14 @@ if [[ -e "$d/vscripts/bots" || -L "$d/vscripts/bots" ]]; then
     echo "Existing bots directory. Refusing to mix scripts." >&2
     exit 1
 fi
-if [[ $lineup == native ]]; then
+if [[ $isolated == yes ]]; then
     mkdir "$d/vscripts/bots"
-    cp "$here/probe/native/"{hero_selection,ability_item_usage_generic}.lua "$d/vscripts/bots/"
+    cp "$here/probe/native/hero_selection.lua" "$d/vscripts/bots/"
+    if [[ $lineup == actions ]]; then
+        cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
+    else
+        cp "$here/probe/native/ability_item_usage_generic.lua" "$d/vscripts/bots/"
+    fi
 else
     cp -a src/oha-cb814c6/bots "$d/vscripts/"
     cp -a src/oha-cb814c6/game/. "$d/vscripts/game/"
@@ -62,13 +71,13 @@ fi
 echo "$lineup" > "$d/lineup"
 echo "$scale" > "$d/timescale"
 echo "$profile" > "$d/profile"
-if [[ $mode == full || $lineup == native ]]; then
+if [[ $mode == full || $isolated == yes ]]; then
     awk '$1=="\"buildid\"" {gsub(/\"/,"",$2);print $2;exit}' game/steamapps/appmanifest_570.acf >"$d/build-id"
     grep -Eq '^[0-9]+$' "$d/build-id" || { echo "Missing Steam build ID." >&2; exit 1; }
 fi
 echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
-if [[ $lineup != native ]]; then
+if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
 fi
 # shellcheck disable=SC2016
@@ -78,7 +87,7 @@ fi
     -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" -e "MODE=$mode" -e "PROFILE=$profile" \
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
-        if [[ $LINEUP == native ]]; then
+        if [[ $LINEUP == native || $LINEUP == actions ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
         else
             lua5.2 /probe/stage.lua "$LINEUP" "$MODE" "$PROFILE" || exit 1
@@ -97,7 +106,15 @@ fi
             +dota_surrender_on_disconnect 0 +dota_auto_surrender_all_disconnected_timeout 86400 \
             +sv_cheats 1 +host_timescale "$SCALE" +dota_force_gamemode 1 "${extra[@]}" +map dota >/case/stdout.log 2>&1 &
         pid=$!
-        if [[ $MODE == full ]]; then
+        if [[ $LINEUP == actions ]]; then
+            while kill -0 "$pid" 2>/dev/null; do
+                sleep 1
+                if grep -q "^MIND_ACTIONS_END " /case/stdout.log; then
+                    kill -TERM "$pid" 2>/dev/null || :
+                    break
+                fi
+            done
+        elif [[ $MODE == full ]]; then
             while kill -0 "$pid" 2>/dev/null; do
                 sleep 2
                 ps -C dota2 -o rss=,cputimes= >>/case/resources || :
@@ -113,12 +130,13 @@ fi
         date +%s.%N >/case/end
         echo "$rc" > /case/exit-code
         if [[ $MODE == full ]]; then exit 0; fi
+        if [[ $LINEUP == actions && $rc == 143 ]]; then exit 0; fi
         if [[ $rc != 124 ]]; then exit "$rc"; fi'
 if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"
 fi
-if [[ $lineup == native ]]; then
-    python3 -I "$here/probe/native_report.py" "$d/stdout.log" | tee "$d/summary.txt"
+if [[ $isolated == yes ]]; then
+    python3 -I "$here/probe/${lineup}_report.py" "$d/stdout.log" | tee "$d/summary.txt"
 else
     awk -v lineup="$lineup" -f "$here/probe/verify.awk" "$d/stdout.log" | tee "$d/summary.txt"
 fi
