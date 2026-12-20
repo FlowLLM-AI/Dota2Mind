@@ -25,10 +25,10 @@ def measure(binary, folder):
     require(
         rows
         and all(
-            len(row.split()) in (29, 30) and row.split()[0] == folder.name
+            len(row.split()) in (29, 30, 31) and row.split()[0] == folder.name
             for row in rows
         ),
-        "expected v2/v3 Axe observations",
+        "expected v2/v3/v4 Axe observations",
     )
     data = "\n".join(rows) + "\n"
     reference = None

@@ -586,7 +586,16 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 bash scripts/linux/smoke.sh --axe --full --timescale 32
 ```
 
-把 `--wave` 加到 `--axe --full` 命令可试验[就近收兵](../../docs/experiments/axe-multicore.md)。该开关只允许用于斧王完整局。默认使用第二轮策略，旧版、第二轮与兵线版均能用同一个程序离线重放。
+把 `--wave` 加到 `--axe --full` 命令可试验[就近收兵](../../docs/experiments/axe-multicore.md)。该开关只允许用于斧王完整局。默认使用第二轮策略，旧版、第二轮、兵线版和撤退保护版均能用同一个程序离线重放。
+
+`--guard` 只用于斧王完整局。12 分钟后，斧王遇到危险时，即使敌人暂时消失也会继续后退最多 2.5 游戏秒。队友到场后会重新判断。可以和 `--growth`、`--wave` 组合。要单独评估撤退保护，保持其他参数不变，依次跑以下两场。
+
+```bash
+bash scripts/linux/smoke.sh --axe --full --growth --timescale 32
+bash scripts/linux/smoke.sh --axe --full --growth --guard --timescale 32
+```
+
+两场分别采样，不能据此把输赢差异都归因于撤退保护。单独检查[同一批输入的动作变化](../../docs/experiments/axe-multicore.md#guard)时，使用下面的复盘命令。
 
 默认 `--threads auto`。启动时 Rust 在宿主机和容器内分别调用 `available_parallelism()`，对可用逻辑 CPU 数取较小值，最多 8 个，含参与计算的主线程。探测失败时使用 1。可以显式传入 `--threads 1` 到 `--threads 8`，超过可用量会拒绝启动。手动设定只影响 Rust，Docker 按宿主机可用量分配最多 8 个 CPU 的时间配额，游戏、回显和 Rust 共享。限额按单局计算，多局同时运行时会叠加。
 
@@ -609,6 +618,8 @@ bash scripts/linux/smoke.sh --axe --full --timescale 32
   python3 -IB scripts/linux/probe/axe_report.py "$tmp/axe" "$run" --seq 1
 )
 ```
+
+**对照撤退保护。** 对版本 2、3、4 的日志，在上面的子 shell 内增加 `python3 -IB scripts/linux/probe/axe_report.py "$tmp/axe" "$run" --compare-guard`。该选项只输出对照结果，不写回比赛记录。已有告警仍会返回非零退出码。`live_guard` 标明原局是否开了保护，两种方向都按“关闭 → 开启”报告。`baseline` 是关闭时的动作数，`changed_to_back` 是变为撤退的动作数。`changed_with_live_sent` 仅统计原局有提交回执的变化。`isolated_deaths` 列出最后一次观测没有队友的阵亡及其前 10 秒内有变化的请求序号，时间锚点是最后一次观测。`first_visible_enemy_seq`、`first_retreat_sent_seq` 分别记录窗口内首次看见敌人的序号和首次实际提交后撤或回泉的序号。`resumed_orders` 是此后又提交的走线、集合、收兵或补刀指令。这些序号可用 `--seq` 复核，不能仅凭指令推断走位方向或损失的正补。
 
 **比较多核速度。** 用新版已完赛的目录，运行时不会开局。基准从 1 线程测到本机自动上限，每档四轮，单独比较确实进行了推演的请求。它要求每个线程档位的动作和两项风险计数逐行一致。原版十二字段日志只能用上面的回放命令复核。
 

@@ -226,6 +226,45 @@ step(12.2)
 assert(mails==1 and logged("AXE_CAST test 2 12 mail cooldown"))
 print("Axe landing, fog cancellation, Call and Blade Mail checks passed.")
 
+-- A delayed lane order must not send Axe back into a newly exposed position.
+package.loaded["mock/axe_options"].guard=true
+bot.GetNearbyHeroes=empty
+local laneOrder=step(720)
+assert(laneOrder.payload:match(' 4 .+ 0 0"$'))
+laneOrder.reply("lane")
+local function alone(_,_,opponent) return opponent and {enemy} or {} end
+bot.GetNearbyHeroes=alone
+distance=690
+step(720.1)
+assert(logged("AXE_OUT test 2 13 lane unsafe"))
+local contact=step(720.5)
+assert(contact.payload:match(' 0 1"$'))
+contact.reply("back")
+step(720.6)
+bot.GetNearbyHeroes=empty
+local lost=step(722.9)
+assert(lost.payload:match(' 0 1"$'))
+lost.reply("back")
+step(723)
+assert(step(723.4).payload:match(' 0 0"$'))
+local sample={[2]=1,[3]=0,[17]=690,[19]=0,[20]=0,[21]=0}
+sense.reset()
+assert(not sense.exposed(719,sample,true))
+assert(sense.exposed(720,sample,false))
+sample[2]=0
+assert(not sense.exposed(720.1,sample,true))
+sample[2]=1
+assert(sense.exposed(721,sample,true))
+sample[2]=0
+assert(sense.exposed(723.499,sample,true))
+assert(not sense.exposed(723.5,sample,true))
+sample[2]=2
+assert(sense.exposed(730,sample,true))
+sense.reset()
+sample[2]=0
+assert(not sense.exposed(730.1,sample,true))
+print("Retreat guard, stale order veto, expiry and life reset checks passed.")
+
 -- Do not redirect to a different creep or farm a faraway wave.
 LANE_TOP,LANE_MID,LANE_BOT=1,2,3
 local fronts={{x=8100,y=0},{x=9200,y=3500},{x=7000,y=0}}

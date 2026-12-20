@@ -4,12 +4,13 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--growth] [--threads auto|1..8]|--axe-drill [--growth]|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--growth] [--guard] [--threads auto|1..8]|--axe-drill [--growth]|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
 threads=
 wave=false
+guard=false
 growth=false
 grave=false
 mode=smoke
@@ -22,6 +23,7 @@ experiment=standard
 while (( $# )); do
     case "$1" in
         --wave) wave=true ;;
+        --guard) guard=true ;;
         --growth) growth=true ;;
         --axe-drill)
             [[ $lineup == normal ]] || usage
@@ -74,7 +76,7 @@ while (( $# )); do
     esac
     shift
 done
-if [[ $wave == true && $lineup != axe ]]; then usage; fi
+if [[ ( $wave == true || $guard == true ) && $lineup != axe ]]; then usage; fi
 if [[ ( -n $threads || $growth == true ) && $lineup != axe && $lineup != axe_drill ]]; then usage; fi
 if [[ $grave == true && $lineup != damage ]]; then usage; fi
 if [[ $release == true && $motion != true ]]; then usage; fi
@@ -215,7 +217,7 @@ if [[ $lineup == axe || $lineup == axe_drill ]]; then
     echo "$cpu_limit" > "$d/cpu-limit"
     drill=false
     if [[ $lineup == axe_drill ]]; then drill=true; fi
-    echo "return {wave=$wave, growth=$growth, drill=$drill}" > "$d/vscripts/bots/axe_options.lua"
+    echo "return {wave=$wave, guard=$guard, growth=$growth, drill=$drill}" > "$d/vscripts/bots/axe_options.lua"
     if [[ $growth == true ]]; then
         python3 -B "$here/../metadata/axe_shop.py" game "$d" --growth
     elif [[ $lineup == axe ]]; then

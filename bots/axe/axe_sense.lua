@@ -1,9 +1,23 @@
 -- History is per hero and per life. Never retain a creep that went out of sight.
 local M = {}
 local history, health = {}, {}
+local exposedUntil = -1
 
 function M.reset()
     history,health={},{}
+    exposedUntil = -1
+end
+
+-- Record only request samples. A callback may veto a stale order but must not
+-- extend the window with information absent from the replay.
+function M.exposed(t,data,record)
+    local ms = math.floor(t*1000+0.5)
+    if ms<720000 then return false end
+    local enemies,allies = data[2],data[3]
+    local alone = allies==0 and (data[21]==1 or data[17]<=700 or data[19]>0 or data[20]>0)
+    local threat = enemies>0 and (alone or enemies>allies+1)
+    if record and threat then exposedUntil=ms+2500 end
+    return threat or ms<exposedUntil
 end
 
 function M.damage(t,hp)

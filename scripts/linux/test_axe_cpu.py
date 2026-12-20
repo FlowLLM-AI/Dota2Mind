@@ -5,7 +5,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from probe.axe_drill_report import GEAR, TALENTS, check, check_growth
-from probe.axe_report import audit, check_cpu, thread_config
+from probe.axe_report import (
+    audit,
+    check_cpu,
+    compare_guard,
+    exposure_deadline,
+    thread_config,
+)
 
 
 def blink():
@@ -108,6 +114,98 @@ class CpuAuditTests(unittest.TestCase):
         data = audit(rows, "test", lambda _: ["test 1 1 blink", "test 1 2 wave"])
         self.assertEqual(data["recovery_starts"], 1)
         self.assertEqual(data["recovery_game_seconds"], 1.5)
+
+    def test_guard_windows_and_historical_replay(self):
+        contact = (
+            "test 1 2 90 1 0 0 0 0 0 0 0 0 0 0 2 900 1000 55 650 80 0 0 0 0 0 0 0 0"
+        )
+        clear = contact.replace("90 1 0", "90 0 0").replace("650", "1200")
+        rows = [
+            clear.replace("1 2 ", "1 1 "),
+            contact,
+            clear.replace("1 2 ", "1 3 "),
+            clear.replace("1 2 ", "1 4 "),
+            contact.replace("1 2 ", "1 5 "),
+            clear.replace("1 2 ", "2 6 "),
+        ]
+        times = [-90, 720, 722.499, 722.500, 723, 724]
+        baseline = [" ".join(row.split()[:3] + ["lane"]) for row in rows]
+
+        def projected(variants):
+            self.assertEqual([r.split()[-1] for r in variants], list("011010"))
+            self.assertTrue(
+                all(v.split()[15] == "4" and v.split()[-2] == "0" for v in variants)
+            )
+            return [
+                s.replace("lane", "back") if v.endswith("1") else s
+                for s, v in zip(baseline, variants)
+            ]
+
+        result = compare_guard(
+            rows,
+            times,
+            baseline,
+            {2: ("lane", "sent"), 3: ("lane", "blocked")},
+            [dict(last_seq=5, last_allies=0), dict(last_seq=6, last_allies=0)],
+            projected,
+        )
+        self.assertFalse(result["live_guard"])
+        self.assertEqual(result["isolated_deaths"][0]["first_visible_enemy_seq"], 2)
+        self.assertIsNone(result["isolated_deaths"][1]["first_visible_enemy_seq"])
+        self.assertIsNone(result["isolated_deaths"][0]["retreat_lead_seconds"])
+        self.assertEqual(result["changed_to_back"], {"lane": 3})
+        self.assertEqual(result["changed_with_live_sent"], {"lane": 1})
+        self.assertEqual(
+            [d["changed"] for d in result["isolated_deaths"]], [[2, 3, 5], []]
+        )
+        self.assertEqual(exposure_deadline(contact.split()[3:], 719999, -1), -1)
+        with self.assertRaisesRegex(ValueError, "guard key"):
+            compare_guard(rows, times, baseline, {}, [], lambda _: baseline[::-1])
+
+    def test_guard_windows_distinguish_walk_orders_from_successful_escape(self):
+        rows = [
+            "test 1 %d 88 0 0 0 0 0 0 0 0 0 0 0 2 880 1000 55 1200 0 0 0 0 0 0 0 0 0"
+            % i
+            for i in range(1, 6)
+        ]
+        actions = ["back", "back", "heal", "lane", "farm"]
+        replayed = [f"test 1 {i} {a}" for i, a in enumerate(actions, 1)]
+        receipts = {
+            i: (a, "blocked" if i == 2 else "sent") for i, a in enumerate(actions, 1)
+        }
+        result = compare_guard(
+            rows,
+            [720, 722, 723, 727, 731],
+            replayed,
+            receipts,
+            [dict(last_seq=5, last_allies=0)],
+            lambda _: replayed,
+        )
+        (window,) = result["isolated_deaths"]
+        self.assertEqual(window["retreat_lead_seconds"], 8)
+        self.assertEqual(window["first_retreat_sent_seq"], 3)
+        self.assertEqual(window["resumed_orders"], [4, 5])
+
+    def test_live_guard_is_recomputed_from_requests(self):
+        rows = blink()[:2] + [
+            "AXE_IN 720.00 test 1 1 88 1 0 0 0 0 0 0 0 0 0 0 4 880 1000 55 700 80 0 0 0 505 0 0 0 0 0 1",
+            "AXE_LATENCY test 1 1 23.0 110.0",
+            "AXE_OUT test 1 1 back sent",
+            "AXE_SCORE 3 1 0 1",
+        ]
+
+        def replay_flags(inputs):
+            return ["test 1 1 back" if inputs[0].endswith("0 1") else "test 1 1 lane"]
+
+        data = audit(rows, "test", replay_flags, 1, compare=True)
+        self.assertEqual(data["trace"]["observation"]["recently_exposed"], 1)
+        self.assertTrue(data["guard_comparison"]["live_guard"])
+        self.assertEqual(data["guard_comparison"]["changed_to_back"], {"lane": 1})
+        for invalid in ("0", "2"):
+            changed = rows.copy()
+            changed[2] = changed[2][:-1] + invalid
+            with self.assertRaisesRegex(ValueError, "exposure window"):
+                audit(changed, "test", replay_flags)
 
     def test_growth_requires_orders_and_server_state(self):
         shop = dict(growth=True, orders=["item_blink"], build=1, late_cost=6875)

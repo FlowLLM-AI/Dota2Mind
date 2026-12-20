@@ -12,13 +12,15 @@ pub fn choose(pool: &mut Pool, run: &str, row: &str) -> Option<Decision> {
     let seq = iter.next()?.parse::<u32>().ok()?;
     let mut v = [0i32; 26];
     for x in &mut v { *x = iter.next()?.parse().ok()?; }
-    let wave = match v[12] {
-        2 => false,
-        3 => match iter.next()? {
-            "0" => false,
-            "1" => true,
-            _ => return None,
-        },
+    let mut flag = || match iter.next()? {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    };
+    let (wave, recently_exposed) = match v[12] {
+        2 => (false, false),
+        3 => (flag()?, false),
+        4 => (flag()?, flag()?),
         _ => return None,
     };
     // full-T0pnEB21 #6782 reported 2521/2520 at 100%. Accept only that
@@ -52,7 +54,11 @@ pub fn choose(pool: &mut Pool, run: &str, row: &str) -> Option<Decision> {
             danger = r.hold * 4 >= CASES && (r.leave < r.hold || hp <= 40);
             risk = Some(r);
         }
-        let withdraw = danger || (alone && enemies > 0 && (hp < 60 || isolated == 1))
+        // A second ally or a supported 2v1 releases only the fog guard.
+        // Other risk checks still apply.
+        let guard = recently_exposed && (alone || (allies == 1 && enemies != 1));
+        let withdraw = danger || guard
+            || (alone && enemies > 0 && (hp < 60 || isolated == 1))
             || (outnumbered && (hp < 78 || alone))
             || (enemies > 0 && recent_loss * 5 >= max_hp && hp < 70);
         if mail == 1 && (focus > 0 || recent_loss > 0 || call == 1) && hp >= 35 {
@@ -130,6 +136,25 @@ mod tests {
         assert_eq!(pick("80 0 0 0 0 0 0 0 0 0 1 0 3 800 1000 0 1200 0 0 5 1 0 0 0 0 0 1"), "group");
         assert_eq!(pick("80 1 0 0 0 0 0 0 0 0 1 0 3 800 1000 0 850 40 0 0 1 0 0 0 0 0 1"), "back");
         assert_eq!(pick("80 0 0 0 1 0 0 0 0 0 1 0 3 800 1000 0 1200 0 0 0 1 0 0 0 0 0 1"), "back");
+    }
+
+    #[test]
+    fn retreat_persists_across_lost_sight_but_respects_support_and_defense() {
+        let clear = "100 0 0 0 0 0 0 0 1 0 1 0 4 1000 1000 0 1200 0 0 0 1 0 0 0 0 0 1 1";
+        assert_eq!(pick(clear), "back");
+        assert_eq!(pick("99 1 1 0 0 0 0 0 0 0 0 0 4 990 1000 0 700 40 0 0 0 500 0 0 0 1 0 1"), "blink");
+        assert_eq!(pick("99 2 1 0 0 0 0 0 0 0 0 0 4 990 1000 0 700 40 0 0 0 500 0 0 0 1 0 1"), "back");
+        assert_eq!(pick(&clear.replace("100 0 0", "100 0 1")), "back");
+        assert_eq!(pick(&clear.replace("100 0 0", "100 0 2")), "last");
+        assert_eq!(pick(&clear.replace("0 0 1 1", "0 0 1 0")), "last");
+        assert_eq!(pick("30 1 0 1 0 0 0 0 0 0 0 0 4 300 1000 0 150 100 100 90 1 0 0 0 1 0 0 1"), "heal");
+        assert_eq!(pick("90 1 0 0 0 0 1 0 0 0 0 0 4 900 1000 0 150 100 100 90 1 0 0 0 1 0 0 1"), "mail");
+        assert_eq!(pick("90 1 0 0 0 1 0 0 0 0 0 0 4 900 1000 0 150 100 100 90 1 120 275 0 1 0 0 1"), "blade");
+        let mut pool = Pool::new(1);
+        for tail in ["", "0", "1 2", "2 0", "1 0 1"] {
+            let row = format!("test 1 1 {} {tail}", clear.strip_suffix(" 1 1").unwrap());
+            assert!(choose(&mut pool, "test", &row).is_none());
+        }
     }
 
     #[test]

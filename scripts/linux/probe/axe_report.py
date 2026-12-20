@@ -129,6 +129,19 @@ def check_cpu(lines, run, threads, scores, received, trace=None):
     )
 
 
+def exposure_deadline(values, ms, deadline):
+    """Independently check Lua's 2.5s window, using logged requests only."""
+    if ms < 720000:
+        return -1
+    enemies, allies = int(values[1]), int(values[2])
+    close = int(values[16]) <= 700
+    attacked = int(values[18]) > 0 or int(values[19]) > 0
+    alone = not allies and (int(values[20]) or close or attacked)
+    if enemies and (alone or enemies > allies + 1):
+        return ms + 2500
+    return deadline
+
+
 def death_summary(samples):
     """Describe the last five observed seconds, never treating a retreat order as an escape."""
     if not samples:
@@ -148,10 +161,96 @@ def death_summary(samples):
     )
 
 
-def audit(lines, run, replay, trace=None, service=None):
+def compare_guard(inputs, times, decisions, receipts, deaths, replay):
+    """Change just the guard flag on a fixed trajectory. Never infer a saved life."""
+    variants = []
+    life, deadline = None, -1
+    live_guard = len(inputs[0].split()) == 3 + 28  # identity and v4 fields
+    for row, t in zip(inputs, times):
+        run, generation, seq, *values = row.split()
+        if life != generation:
+            life, deadline = generation, -1
+        ms = round(t * 1000)
+        deadline = exposure_deadline(values, ms, deadline)
+        wave = values[26] if len(values) >= 27 else "0"
+        values = values[:26] + [wave]
+        if live_guard:
+            values[12] = "3"
+        else:
+            values[12] = "4"
+            values.append(str(int(720000 <= ms < deadline)))
+        variants.append(" ".join([run, generation, seq, *values]))
+    other = replay(variants)
+    require(len(other) == len(inputs), "incomplete guard comparison")
+    changed, sent, original = Counter(), Counter(), Counter()
+    changes = set()
+    for i, (recorded, alternate) in enumerate(zip(decisions, other), 1):
+        before, after = (alternate, recorded) if live_guard else (recorded, alternate)
+        key, action = before.rsplit(" ", 1)
+        require(key == after.rsplit(" ", 1)[0], "guard key mismatch")
+        original[action] += 1
+        if before == after:
+            continue
+        require(
+            after == key + " back" and times[i - 1] >= 720,
+            f"unexpected guard change at {i}: {before} -> {after}",
+        )
+        changes.add(i)
+        changed[action] += 1
+        if receipts.get(i, (None, None))[1] == "sent":
+            sent[action] += 1
+    windows = []
+    for death in deaths:
+        end = death["last_seq"]
+        if not end or death["last_allies"] != 0:
+            continue
+        start = end
+        while (
+            start > 1
+            and times[end - 1] - times[start - 2] <= 10
+            and inputs[start - 2].split()[1] == inputs[end - 1].split()[1]
+        ):
+            start -= 1
+        window = range(start, end + 1)
+        submitted = {
+            i: receipts[i][0]
+            for i in window
+            if i in receipts and receipts[i][1] == "sent"
+        }
+        contact = next((i for i in window if int(inputs[i - 1].split()[4]) > 0), None)
+        retreat = next((i for i, a in submitted.items() if a in ("back", "heal")), None)
+        windows.append(
+            dict(
+                last_seq=end,
+                changed=[i for i in window if i in changes],
+                first_visible_enemy_seq=contact,
+                first_retreat_sent_seq=retreat,
+                retreat_lead_seconds=round(times[end - 1] - times[retreat - 1], 3)
+                if retreat
+                else None,
+                resumed_orders=[
+                    i
+                    for i, a in submitted.items()
+                    if retreat
+                    and i > retreat
+                    and a in ("lane", "group", "wave", "farm", "last")
+                ],
+            )
+        )
+    return dict(
+        live_guard=live_guard,
+        baseline=original,
+        changed_to_back=changed,
+        changed_with_live_sent=sent,
+        isolated_deaths=windows,
+    )
+
+
+def audit(lines, run, replay, trace=None, service=None, compare=False):
     inputs, receipts, casts = [], {}, {}
     latency, chains, forecasts = {}, {}, set()
     width = None
+    deadline = -1
     score, status = None, []
     drops, sent, cancelled, cooldown = Counter(), Counter(), Counter(), Counter()
     life = seq = deaths = interrupted = 0
@@ -180,6 +279,7 @@ def audit(lines, run, replay, trace=None, service=None):
                 "invalid life transition",
             )
             life, active = generation, entering
+            deadline = -1
             if not entering:
                 deaths += 1
                 death_windows.append(death_summary(samples))
@@ -201,12 +301,20 @@ def audit(lines, run, replay, trace=None, service=None):
                     width == 12
                     or (width == 26 and values[12] == "2")
                     or (width == 27 and values[12] == "3")
+                    or (width == 28 and values[12] == "4")
                 ),
                 "unexpected observation",
             )
             require(
                 math.isfinite(float(t)) and float(t) >= previous, "clock regression"
             )
+            if width == 28:
+                ms = round(float(t) * 1000)
+                deadline = exposure_deadline(values, ms, deadline)
+                require(
+                    values[27] == str(int(720000 <= ms < deadline)),
+                    "wrong exposure window",
+                )
             # Only the distance between successive observations in the same life.
             # No time is inferred while dead or after the final observation.
             if recovering:
@@ -232,7 +340,7 @@ def audit(lines, run, replay, trace=None, service=None):
         elif event in ("AXE_LATENCY", "AXE_CHAIN", "AXE_FORECAST"):
             match_id, generation, number, *rest = fields
             require(
-                width in (26, 27)
+                width in (26, 27, 28)
                 and active
                 and (match_id, int(generation), int(number)) == (run, life, seq),
                 "stale action detail",
@@ -377,14 +485,14 @@ def audit(lines, run, replay, trace=None, service=None):
         inputs and receipts and status and score is not None,
         "missing observations, replies, inventory or score",
     )
-    if width in (26, 27):
+    if width in (26, 27, 28):
         require(latency.keys() == receipts.keys(), "missing latency")
         require(
             all(receipts.get(k) == ("last", "sent") for k in forecasts),
             "unexpected last-hit forecast",
         )
     predictions = replay(inputs)
-    cpu = service(inputs, receipts) if service and width in (26, 27) else None
+    cpu = service(inputs, receipts) if service and width in (26, 27, 28) else None
     require(len(predictions) == len(inputs), "incomplete replay")
     for i, (row, prediction) in enumerate(zip(inputs, predictions), 1):
         key = " ".join(row.split()[:3])
@@ -397,6 +505,12 @@ def audit(lines, run, replay, trace=None, service=None):
         len(receipts) + sum(drops.values()) + interrupted + int(pending) == seq,
         "unaccounted request",
     )
+    comparison = None
+    if compare:
+        require(width in (26, 27, 28), "guard requires v2 or later")
+        comparison = compare_guard(
+            inputs, times, predictions, receipts, death_windows, replay
+        )
     example = None
     if trace is not None:
         require(1 <= trace <= seq, "unknown sequence")
@@ -406,7 +520,9 @@ def audit(lines, run, replay, trace=None, service=None):
             seq=trace,
             life=int(generation),
             seconds=times[trace - 1],
-            observation=dict(zip(FEATURES + EXTRA + ("wave",), map(int, values))),
+            observation=dict(
+                zip(FEATURES + EXTRA + ("wave", "recently_exposed"), map(int, values))
+            ),
             latency_ms=latency.get(trace),
             chain=chains.get(trace),
             risk=cpu["trace"] if cpu else None,
@@ -417,6 +533,7 @@ def audit(lines, run, replay, trace=None, service=None):
         )
     return dict(
         trace=example,
+        guard_comparison=comparison,
         teammate_only_warnings=restricted,
         cpu=cpu,
         wall_ms=percentiles([x[0] for x in latency.values()]),
@@ -466,7 +583,7 @@ def check_shop(folder, game, result):
     return []
 
 
-def report(binary, folder, trace=None):
+def report(binary, folder, trace=None, compare=False):
     game = match.summarize(folder, write=False)
     require(
         game["completed"] and game["lineup"] == "axe", "expected a completed Axe match"
@@ -501,7 +618,7 @@ def report(binary, folder, trace=None):
             return cpu
 
     with (folder / "stdout.log").open(errors="replace") as f:
-        result = audit(f, folder.name, replay, trace, service)
+        result = audit(f, folder.name, replay, trace, service, compare)
     warnings = check_shop(folder, game, result)
     if (
         "item_recipe_blade_mail" in result["purchases"]
@@ -530,11 +647,23 @@ if __name__ == "__main__":
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--save", action="store_true")
     output.add_argument(
+        "--compare-guard",
+        action="store_true",
+        help="Compare retreat decisions on the same recorded inputs",
+    )
+    output.add_argument(
         "--seq", type=int, help="Show one decision after validating the full run"
     )
     args = parser.parse_args()
     try:
-        data = report(args.binary.resolve(), args.folder, args.seq)
+        data = report(args.binary.resolve(), args.folder, args.seq, args.compare_guard)
+        if args.compare_guard:
+            data = dict(
+                run=args.folder.name,
+                observations=data["observations"],
+                warnings=data["warnings"],
+                **data["guard_comparison"],
+            )
         if args.save:
             match.save(args.folder / "axe.json", data)
         print(

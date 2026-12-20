@@ -96,7 +96,7 @@ local function towerRisk(b,towers,t)
     return t<clearAfter
 end
 
-local function observe(b,t)
+local function observe(b,t,record)
     local health,maxHealth=b:GetHealth(),b:GetMaxHealth()
     if maxHealth<=0 or health<=0 then return end
     if health==maxHealth+1 then health=maxHealth end
@@ -171,6 +171,9 @@ local function observe(b,t)
         end
         data[13],data[27]=3,bit(wave)
     end
+    if options.guard then
+        data[13],data[27],data[28]=4,bit(wave),bit(sense.exposed(t,data,record))
+    end
     return {data=data,target=target,spells=spells,deep=deep,predicted=predicted,wave=wave}
 end
 
@@ -230,7 +233,9 @@ local function execute(b,o,p,name,t)
         return "unsafe"
     end
     if not canAct(b) then return "blocked" end
-    local exposed=o.data[2]>0 and o.data[3]==0 and (o.deep or o.data[1]<60 or o.data[2]>1)
+    local enemies,allies=o.data[2],o.data[3]
+    local exposed=enemies>0 and allies==0 and (o.deep or o.data[1]<60 or enemies>1)
+    if o.data[28]==1 and (allies==0 or (allies==1 and enemies~=1)) then exposed=true end
     if exposed and name~="back" and name~="heal" and name~="blade" and name~="mail" then return "unsafe" end
     if name=="heal" or name=="back" or name=="group" or name=="lane" then return move(b,name,t) end
     if name=="wave" then
@@ -343,7 +348,7 @@ function Think()
             if outcome=="unsafe" and canAct(b) then move(b,"back",t) end
         end
     elseif t>=nextRequest then
-        local o=observe(b,t)
+        local o=observe(b,t,true)
         if o then request(o,t) else fallback(b,t) end
     end
 end
