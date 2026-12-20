@@ -252,6 +252,36 @@ bash scripts/linux/smoke.sh --dynamic --timescale 16
 )
 ```
 
+<a id="damage"></a>
+
+### 伤害结算与斩杀线
+
+使用与动态元数据实验相同的安装和快照。导出 `DOTA2_HOME` 后，在仓库根目录执行。每条命令各开一场隔离局，默认请求 8×。两局的唯一区别是第二局在最后一轮添加薄葬。前面的普通保命对照两局都有。
+
+```bash
+bash scripts/linux/smoke.sh --damage --timescale 8
+bash scripts/linux/smoke.sh --damage --grave --timescale 8
+```
+
+前七轮由服务端注入指定类型和数值的伤害，后三轮由服务端让斧王实际使用一级淘汰之刃。机器人负责事前观测和请求预测。Rust 返回值不会改变测试动作。详见[伤害验证与限制](../../docs/damage.md)。
+
+保留运行目录中的 `build-id`、`lineup`、`grave`、`numbers.tsv`、`stdout.log`、`damage.log` 和 `summary.txt`。报告的 `hits` 行依次为原始值、格挡分支、未格挡分支、魔法和纯粹伤害，末列是八次物理伤害中落入较低分支的次数。`fresh_pipe` 行记录原始值、两段穿盾伤害和剩余护盾。`grave` 区分结算值和实际扣血。`blade` 记录阈值、是否斩杀和命中瞬间剩余生命，`cd` 为稍后采样到的冷却。
+
+将 `run` 设为一场测试的完整目录，用下面的命令重新编译并复核。
+
+```bash
+(
+  set -e
+  p=scripts/linux/probe
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/damage_report.py" "$tmp/trial" "$run"
+  TACTICS_BIN="$tmp/trial" DAMAGE_RUN="$run" python3 -B "$p/test_damage.py"
+)
+```
+
 <a id="tactics"></a>
 
 ### 先手评分与回放

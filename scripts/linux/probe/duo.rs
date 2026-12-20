@@ -3,6 +3,8 @@
 mod metadata;
 mod facts;
 mod dynamic;
+mod damage;
+mod observations;
 use facts::Mode;
 mod http;
 mod tactics;
@@ -141,13 +143,19 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
-    if env::args().nth(2).as_deref() == Some("--dynamic-live") {
-        return dynamic::serve(&facts::verified_table(&Mode::Live)?, &run);
+    let live: Option<observations::Estimate> = match env::args().nth(2).as_deref() {
+        Some("--dynamic-live") => Some(dynamic::estimate),
+        Some("--damage-live") => Some(damage::estimate),
+        _ => None,
+    };
+    if let Some(estimate) = live {
+        return observations::serve(&facts::verified_table(&Mode::Live)?, &run, estimate);
     }
-    if run == "--dynamic" {
+    if run == "--dynamic" || run == "--damage" {
         let file = env::args_os().nth(2).map(Into::into);
         let table = facts::verified_table(&Mode::Export(file))?;
-        return dynamic::replay(&table);
+        let estimate: observations::Estimate = if run == "--dynamic" { dynamic::estimate } else { damage::estimate };
+        return observations::replay(&table, estimate);
     }
     if run == "--snapshot" { println!("{}", facts::SNAPSHOT); return Ok(()); }
     if run == "--facts" {

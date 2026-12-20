@@ -1,7 +1,6 @@
 //! Field-specific interpretation for this Axe/Bane fixture on the calibrated build.
 //! Only observations made before the cast enter the estimate. Missing readings stay unknown.
-use crate::{http, metadata::Metadata, tactics::BUILD};
-use std::io::{self, BufRead};
+use crate::metadata::Metadata;
 
 #[derive(Clone, Copy, Debug)]
 struct Observation {
@@ -28,7 +27,7 @@ fn show(value: Option<f64>) -> String {
     value.map_or_else(|| "-".to_owned(), |v| format!("{v:.3}"))
 }
 
-fn estimate(db: &Metadata<'_>, line: &str) -> Result<String, &'static str> {
+pub fn estimate(db: &Metadata<'_>, line: &str) -> Result<String, &'static str> {
     let row: Vec<_> = line.split_whitespace().collect();
     let [id, level, value, range, cooldown, lens, core] = row.as_slice() else {
         return Err("expected actor level special range cooldown lens core_pct");
@@ -67,42 +66,10 @@ fn estimate(db: &Metadata<'_>, line: &str) -> Result<String, &'static str> {
         base("AbilityCooldown"), obs.cooldown_with_core()].map(show).join(" "))
 }
 
-pub fn replay(text: &str) -> io::Result<()> {
-    let invalid = |reason: &'static str| io::Error::new(io::ErrorKind::InvalidData, reason);
-    let db = Metadata::parse(text, BUILD.parse().unwrap()).map_err(invalid)?;
-    for line in io::stdin().lock().lines() {
-        println!("{}", estimate(&db, &line?).map_err(invalid)?);
-    }
-    Ok(())
-}
-
-// A single listener per isolated match. Only the envelope sees the sequence number.
-pub fn serve(text: &str, run: &str) -> io::Result<()> {
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid dynamic request");
-    let db = Metadata::parse(text, BUILD.parse().unwrap()).map_err(|_| invalid())?;
-    let prefix = format!("\"{run} ");
-    let mut last = [0usize; 3];
-    for incoming in std::net::TcpListener::bind("127.0.0.1:4101")?.incoming() {
-        let socket = incoming?;
-        let bytes = http::read(&socket)?;
-        let line = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
-        let payload = line.strip_prefix(&prefix).and_then(|s| s.strip_suffix('"')).ok_or_else(invalid)?;
-        let mut fields = payload.splitn(3, ' ');
-        let mut num = || fields.next().and_then(|s| s.parse::<usize>().ok()).ok_or_else(invalid);
-        let (actor, seq) = (num()?, num()?);
-        if !(1..=2).contains(&actor) || seq != last[actor]+1 { return Err(invalid()); }
-        let values = fields.next().ok_or_else(invalid)?;
-        let result = estimate(&db, &format!("{actor} {values}")).map_err(|_| invalid())?;
-        last[actor] = seq;
-        let body = format!("{prefix}{actor} {seq} {result}\"");
-        http::reply(socket, body.as_bytes())?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tactics::BUILD;
 
     fn fixture() -> String {
         format!("dota2mind-v1\t{}\t1\t6\t{}\n\
