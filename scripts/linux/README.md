@@ -200,6 +200,44 @@ python3 -B scripts/linux/probe/test_decision.py
 
 `decision.log` 记录进程号、请求、响应和退出点。`stdout.log` 的 `MIND_D` 依次为计划号、场景、事件、序号、意图或标记、游戏秒、实时时钟秒数、处理时请求年龄（毫秒）、斧王 x 和 y、目标距离、跳刀与吼的冷却、前摇、护甲、目标嘲讽、队列长度。`summary.txt` 中的 `seq=age_ms` 按处理顺序展示。参见 [01 的场景与验收结果](../../docs/01-bot-api.md#decision)。
 
+<a id="team"></a>
+
+### 十人同时上报与多核基准
+
+完成安装后，在项目根目录运行。宿主机需要 Python 3.6 以上和 Rust 1.65 以上。无需 OpenHyperAI。每条 `--team` 命令独立开一局，选 5、10 或 20 Hz，默认请求 2× 游戏速度。不要与其他阵容、`--full` 或 `--aggressive` 混用。
+
+```bash
+bash scripts/linux/smoke.sh --team 5
+bash scripts/linux/smoke.sh --team 10
+bash scripts/linux/smoke.sh --team 20
+# run 为某次启动时打印的原始目录
+python3 -I scripts/linux/probe/team_report.py "$run/stdout.log"
+python3 -B scripts/linux/probe/test_team.py
+```
+
+每名英雄从正式开局起采集 300 个真实秒，十人全部结束后停止本局，含加载的上限为 490 秒。手动选择更高倍速时可能提前完赛，样本不足会验收失败。只在测试副本中使用固定选人和买活回调，不发移动、攻击或买活指令。
+
+[Lua](probe/team.lua) 用紧凑 JSON 数组发送版本、对局名、阵营、玩家、序号、实时时钟毫秒、存活标记、x、y。[Rust](probe/team.rs) 原样返回前五项，后面是队伍版本、快照时刻、最老参与观测时刻、成员位掩码、集合点玩家和坐标。掩码第 i 位表示玩家 i 是否参与计算。空集合的玩家编号为 −1。
+
+保留目录名、`hz`、`team.log` 和 `stdout.log`。报告按 Rust 的 `apply` 顺序重算集合点，再与 Lua 的 `MIND_TS`、`MIND_TR` 配对。版本送达只表示脚本及时读到，不能证明英雄执行了建议。结果解释见 [02](../../docs/02-architecture.md#bridge)。
+
+离线基准无需启动 Dota 2。它只比较同一批合成战斗样本的计算耗时和结果一致性。
+
+```bash
+(
+  set -e
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  for p in team rollout; do
+    "$compiler" --edition=2021 --test "scripts/linux/probe/$p.rs" -o "$tmp/$p-test"
+    "$tmp/$p-test"
+  done
+  "$compiler" --edition=2021 -O scripts/linux/probe/rollout.rs -o "$tmp/rollout"
+  for i in 1 2 3; do "$tmp/rollout"; done
+)
+```
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。

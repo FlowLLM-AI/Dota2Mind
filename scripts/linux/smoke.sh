@@ -4,15 +4,20 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--decision] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
 mode=smoke
 profile=standard
-scale=32
+scale=
 while (( $# )); do
     case "$1" in
+        --team)
+            [[ $lineup == normal && ${2:-} =~ ^(5|10|20)$ ]] || usage
+            lineup=team
+            hz=$2
+            shift ;;
         --regression|--swapped|--api|--native|--actions|--blink|--decision)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
@@ -28,7 +33,9 @@ while (( $# )); do
 done
 if [[ $lineup == api && $mode == full ]]; then usage; fi
 isolated=no
-if [[ $lineup == native || $lineup == actions || $lineup == blink || $lineup == decision ]]; then
+if [[ $lineup == team ]]; then scale=${scale:-2}; fi
+scale=${scale:-32}
+if [[ $lineup == native || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == team ]]; then
     isolated=yes
     if [[ $mode == full || $profile == aggressive ]]; then usage; fi
 fi
@@ -59,7 +66,11 @@ fi
 if [[ $isolated == yes ]]; then
     mkdir "$d/vscripts/bots"
     cp "$here/probe/native/hero_selection.lua" "$d/vscripts/bots/"
-    if [[ $lineup == actions ]]; then
+    if [[ $lineup == team ]]; then
+        echo "$hz" > "$d/hz"
+        printf 'return {run="%s", hz=%s, seconds=300}\n' "${d##*/}" "$hz" > "$d/vscripts/bots/team_config.lua"
+        cp "$here/probe/team.lua" "$d/vscripts/bots/ability_item_usage_generic.lua"
+    elif [[ $lineup == actions ]]; then
         cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
     elif [[ $lineup == blink || $lineup == decision ]]; then
         cp "$here/probe/blink/"{ability_item_usage_generic,item_purchase_generic,mode_roam_generic}.lua "$d/vscripts/bots/"
@@ -89,8 +100,8 @@ echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
-elif [[ $lineup == decision ]]; then
-    "$compiler" --edition=2021 -O "$here/probe/decision.rs" -o "$d/decision"
+elif [[ $lineup == decision || $lineup == team ]]; then
+    "$compiler" --edition=2021 -O "$here/probe/$lineup.rs" -o "$d/$lineup"
 fi
 # shellcheck disable=SC2016
 "${runner[@]}" run --pull=never --rm --name "d2m-${d##*/}" --network none --init \
@@ -103,7 +114,9 @@ fi
         if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
-            if [[ $LINEUP == decision ]]; then
+            if [[ $LINEUP == team ]]; then
+                /case/team "$MATCH_ID" >/case/team.log 2>&1 &
+            elif [[ $LINEUP == decision ]]; then
                 (
                     /case/decision "$MATCH_ID"
                     if [[ $? == 75 ]]; then
@@ -117,6 +130,7 @@ fi
             /case/echo >/case/echo.log 2>&1 &
         fi
         limit=135
+        if [[ $LINEUP == team ]]; then limit=490; fi
         extra=()
         if [[ $MODE == full ]]; then
             limit=3600
@@ -132,10 +146,13 @@ fi
         if [[ $ISOLATED == yes && $LINEUP != native ]]; then
             while kill -0 "$pid" 2>/dev/null; do
                 sleep 1
-                if grep -q "^MIND_${LINEUP^^}_END " /case/stdout.log; then
-                    kill -TERM "$pid" 2>/dev/null || :
-                    break
+                if [[ $LINEUP == team ]]; then
+                    [[ $(grep -c "^MIND_TEAM_END " /case/stdout.log) -ge 10 ]] || continue
+                elif ! grep -q "^MIND_${LINEUP^^}_END " /case/stdout.log; then
+                    continue
                 fi
+                kill -TERM "$pid" 2>/dev/null || :
+                break
             done
         elif [[ $MODE == full ]]; then
             while kill -0 "$pid" 2>/dev/null; do
