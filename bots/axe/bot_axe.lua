@@ -3,15 +3,17 @@ local run = require(GetScriptDirectory() .. "/axe_run")
 local bridge = require(GetScriptDirectory() .. "/axe_heartbeat")
 local sense = require(GetScriptDirectory() .. "/axe_sense")
 local home = Vector(-7100, -6600, 0)
-local life, seq, alive, recovering = 0, 0, false, false
+local life, seq, alive = 0, 0, false
 local nextThink, nextShop, nextDelivery, nextRequest, busy = -1000,-1000,-1000,-1000,-1000
 local pending, casting
-local clearAfter = -1000
+local farm = require(GetScriptDirectory() .. "/tasks/farm").new()
+local retreat = require(GetScriptDirectory() .. "/tasks/retreat").new()
+local initiate = require(GetScriptDirectory() .. "/tasks/initiate")
+local entry = {minHealth=68, minDistance=380, maxDistance=1000, minTravel=250, followHealth=0.45}
 local options = require(GetScriptDirectory() .. "/axe_options")
 local waveMode = options.wave
-local route = options.route and require(GetScriptDirectory() .. "/axe_route")
+local route = options.route and require(GetScriptDirectory() .. "/tasks/route").new()
 local growth = require(GetScriptDirectory() .. "/axe_growth")
-local safeAfter = -1000
 local skills = {"axe_culling_blade", "axe_counter_helix", "axe_berserkers_call", "axe_battle_hunger"}
 local items = require(GetScriptDirectory() .. "/axe_items")
 local buy, statusAt = 1, -1000
@@ -77,26 +79,6 @@ local function ready(b,a)
 end
 local function bit(v) return v and 1 or 0 end
 
--- Do not enter tower range behind a single dying creep. Wait for another
--- wave, and leave a short gap before re-engaging after taking aggro.
-local function towerRisk(b,towers,t)
-    for _,tower in ipairs(towers) do
-        if tower and not tower:IsNull() and tower:CanBeSeen() and tower:IsAlive() then
-            local aggro = tower:GetAttackTarget()
-            if aggro==b then clearAfter=t+3 end
-            local cover, tanking = 0, false
-            for _,u in ipairs(b:GetNearbyLaneCreeps(1400,false) or {}) do
-                if visible(u) and GetUnitToUnitDistance(u,tower)<=tower:GetAttackRange() then
-                    cover = cover+1
-                    if u==aggro then tanking=true end
-                end
-            end
-            if not tanking or cover<2 then return true end
-        end
-    end
-    return t<clearAfter
-end
-
 local function observe(b,t,record)
     local health,maxHealth=b:GetHealth(),b:GetMaxHealth()
     if maxHealth<=0 or health<=0 then return end
@@ -126,12 +108,14 @@ local function observe(b,t,record)
             if h and GetUnitToUnitDistance(u,h)<950 then nearby=true end
         end
     end
-    local loss=sense.damage(t,health)
-    recovering=hp<=22 or (hp<=32 and (n>0 or loss>0)) or (recovering and hp<75)
+    local loss=retreat:damage(t,health)
     local tower=towers[1]
-    local danger=towerRisk(b,towers,t)
+    local danger=retreat:towerRisk(b,towers,t,visible)
     local deep=support==0 and GetUnitToLocationDistance(b,home)>(t>=720 and 5200 or 10500)
-    local creep,last,predicted=sense.creep(b,t,creeps,visible)
+    local contact={hp=hp,enemies=n,allies=support,nearby=nearby,distance=d,
+        deep=deep,tower=danger,focus=math.floor(focus),loss=loss}
+    retreat:updateRecovery(contact)
+    local creep,last,predicted=farm:creep(b,t,creeps,visible)
     local r,q,w=b:GetAbilityByName(skills[1]),b:GetAbilityByName(skills[3]),b:GetAbilityByName(skills[4])
     local target,spells={},{blade=r,call=q,hunger=w}
     local impact,damage,grave=0,0,false
@@ -151,31 +135,28 @@ local function observe(b,t,record)
         spells.mail=sense.item(b,"item_blade_mail")
         if spells.mail and (focus>0 or d<500) then target.mail=h end
         spells.blink=sense.item(b,"item_blink")
-        if spells.blink and ready(b,q) and not b:IsRooted() and nearby and hp>=68
-            and support+1>=n and d>=380 and d<=math.min(1000,spells.blink:GetSpecialValueInt("blink_range"))
-            and sense.landingSafe(b,h) then target.blink=h end
+        if spells.blink and ready(b,q)
+            and initiate.canClose(b,h,contact,spells.blink:GetSpecialValueInt("blink_range"),entry) then target.blink=h end
     end
     if not b:IsDisarmed() then
         target.last,target.farm=last and creep or nil,creep
         local building=tower or (b:GetNearbyBarracks(850,true) or {})[1] or GetAncient(TEAM_DIRE)
         if visible(building) and GetUnitToUnitDistance(b,building)<900 then target.push=building end
     else target.fight=nil end
-    local data={hp,n,support,bit(recovering),bit(danger),bit(target.blade),bit(target.call),
+    local data={hp,n,support,bit(retreat.recovering),bit(danger),bit(target.blade),bit(target.call),
         bit(target.hunger),bit(target.last),bit(target.fight),bit(target.farm),bit(target.push),
         2,health,maxHealth,math.floor(b:GetArmor()*10),math.floor(d),math.floor(raw),
         math.floor(focus),loss,bit(deep),impact,damage,bit(grave),bit(target.mail),bit(target.blink)}
     local wave
     if waveMode then
-        if n>0 or danger or loss>0 then safeAfter=t+4 end
-        if deep and t>=safeAfter and hp>=60 and t>=720 then
-            wave=sense.wave(b,home,creep)
-        end
+        wave=farm:offerWave(b,home,creep,t,contact)
         data[13],data[27]=3,bit(wave)
     end
     if options.guard then
-        data[13],data[27],data[28]=4,bit(wave),bit(sense.exposed(t,data,record))
+        contact.recent=retreat:exposed(t,contact,record)
+        data[13],data[27],data[28]=4,bit(wave),bit(contact.recent)
     end
-    return {data=data,target=target,spells=spells,deep=deep,predicted=predicted,wave=wave}
+    return {data=data,target=target,spells=spells,contact=contact,predicted=predicted,wave=wave}
 end
 
 local function request(o,t)
@@ -206,7 +187,7 @@ local function move(b,name,t,wave)
     end
     if not pos then return "missing" end
     if route and (name=="back" or name=="heal") then
-        route.issue(b,home,options.route,t,run.." "..life.." "..seq,name,bridge.log)
+        route:issue(b,home,options.route,t,run.." "..life.." "..seq,name,bridge.log)
     else
         b:Action_MoveToLocation(pos)
     end
@@ -221,7 +202,7 @@ end
 local function fallback(b,t)
     if not canAct(b) then return end
     local hp=b:GetHealth()/b:GetMaxHealth()
-    local danger=hp<=0.30 or recovering or towerRisk(b,b:GetNearbyTowers(1050,true) or {},t)
+    local danger=hp<=0.30 or retreat.recovering or retreat:towerRisk(b,b:GetNearbyTowers(1050,true) or {},t,visible)
     if danger then
         local state=move(b,"heal",t)
         bridge.log("AXE_LOCAL "..life.." "..seq.." "..state)
@@ -230,23 +211,21 @@ end
 
 local function execute(b,o,p,name,t)
     if not o then return "unavailable" end
-    if (recovering and name~="heal") or (o.data[5]==1 and name~="back" and name~="heal") then
+    local leaving=name=="back" or name=="heal"
+    if retreat:emergency(o.contact,leaving,name=="heal") then return "unsafe" end
+    if not canAct(b) then return "blocked" end
+    if not leaving and name~="blade" and name~="mail" and retreat.unsafeToEngage(o.contact) then
         return "unsafe"
     end
-    if not canAct(b) then return "blocked" end
-    local enemies,allies=o.data[2],o.data[3]
-    local exposed=enemies>0 and allies==0 and (o.deep or o.data[1]<60 or enemies>1)
-    if o.data[28]==1 and (allies==0 or (allies==1 and enemies~=1)) then exposed=true end
-    if exposed and name~="back" and name~="heal" and name~="blade" and name~="mail" then return "unsafe" end
-    if name=="heal" or name=="back" or name=="group" or name=="lane" then return move(b,name,t) end
+    if leaving or name=="group" or name=="lane" then return move(b,name,t) end
     if name=="wave" then
         if not o.wave then return "changed" end
         return move(b,name,t,o.wave)
     end
-    if waveMode and name=="farm" and o.deep and not o.wave then return "unsafe" end
+    if waveMode and name=="farm" and o.contact.deep and not o.wave then return "unsafe" end
     local u=o.target[name]
     if not u or u~=p.target[name] or not visible(u) then return "changed" end
-    if (name=="push" or name=="fight") and o.data[3]==0 then return "unsafe" end
+    if (name=="push" or name=="fight") and o.contact.allies==0 then return "unsafe" end
     local a=o.spells[name]
     if a then
         if name=="blink" then
@@ -272,7 +251,7 @@ local function progress(b,t)
     local s=casting
     local jumped=s.name=="blink"
     local confirmed=s.ability:GetCooldownTimeRemaining()>0
-    if jumped then confirmed=confirmed and GetUnitToLocationDistance(b,s.origin)>250 end
+    if jumped then confirmed=confirmed and initiate.landed(b,s.origin,entry.minTravel) end
     if not confirmed and t<s.untilTime then return true end
     casting=nil
     local status=confirmed and "cooldown" or "unknown"
@@ -285,8 +264,8 @@ local function progress(b,t)
     local q=b:GetAbilityByName(skills[3])
     local u=s.target
     if t>s.untilTime or not canAct(b) or not visible(u) or not ready(b,q)
-        or GetUnitToUnitDistance(b,u)>q:GetSpecialValueInt("radius")-15
-        or b:GetHealth()<b:GetMaxHealth()*0.45 or towerRisk(b,b:GetNearbyTowers(1050,true) or {},t) then
+        or not initiate.canFollow(b,u,q:GetSpecialValueInt("radius")-15,entry.followHealth)
+        or retreat:towerRisk(b,b:GetNearbyTowers(1050,true) or {},t,visible) then
         bridge.log("AXE_CHAIN "..s.key.." cancelled")
         return false
     end
@@ -310,17 +289,17 @@ function Think()
         return
     end
     if not alive then
-        alive,life,recovering=true,life+1,false
-        clearAfter,busy,nextRequest=t,t,t
-        sense.reset()
-        if route then route.reset() end
-        safeAfter=t+4
+        alive,life=true,life+1
+        busy,nextRequest=t,t
+        farm:reset(t)
+        retreat:reset(t)
+        if route then route:reset() end
         bridge.log("AXE_LIFE "..life.." "..seq)
     end
     if t<nextThink then return end
     nextThink=t+0.06
     bridge.tick()
-    if route then route.sample(b,t,bridge.log) end
+    if route then route:sample(b,t,bridge.log) end
     if t>=statusAt then
         statusAt=t+15
         local gear={}

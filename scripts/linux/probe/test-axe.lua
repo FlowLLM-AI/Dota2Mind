@@ -41,6 +41,9 @@ GetItemCost=function() return 100 end
 GetScriptDirectory=function() return "mock" end
 package.loaded["mock/axe_run"]="test"
 package.loaded["mock/axe_options"]={}
+for _,name in ipairs({"farm","initiate","retreat","route"}) do
+    package.loaded["mock/tasks/"..name]=dofile("bots/tasks/"..name..".lua")
+end
 package.loaded["mock/axe_growth"]=dofile("bots/axe/axe_growth.lua")
 package.loaded["mock/axe_items"]={}
 package.loaded["mock/axe_sense"]=dofile("bots/axe/axe_sense.lua")
@@ -139,28 +142,41 @@ print("Axe callback, life, timeout, tower and last-hit checks passed.")
 
 -- Predict a last hit that is not available yet, but skip a creep already
 -- expected to die. A gap in sight discards the damage rate.
-local sense=package.loaded["mock/axe_sense"]
+local Farm=package.loaded["mock/tasks/farm"]
+local Retreat=package.loaded["mock/tasks/retreat"]
+local farm,retreat=Farm.new(),Retreat.new()
 local creep=unit()
 local value=132
 creep.GetHealth=function() return value end
 creep.GetActualIncomingDamage=function() return 55 end
-sense.reset()
+farm:reset(0)
 local function checkCreep(t,list)
-    return sense.creep(bot,t,list,function(u) return u:CanBeSeen() end)
+    return farm:creep(bot,t,list,function(u) return u:CanBeSeen() end)
 end
 checkCreep(0,{creep})
 value=96
 local u,last,predicted=checkCreep(0.5,{creep})
 assert(u==creep and last and predicted)
+local other=Farm.new()
+local _,otherLast=other:creep(bot,0.5,{creep},yes)
+assert(not otherLast) -- the other player has no damage history for this creep
 value=10
 assert(not checkCreep(0.6,{creep}))
 checkCreep(0.7,{})
 value=93
 u,last=checkCreep(0.8,{creep})
 assert(u==creep and not last)
-assert(sense.damage(1,600)==0 and sense.damage(1.7,400)==200)
-sense.reset()
-assert(sense.damage(1.8,320)==0)
+value=65
+assert(select(2,checkCreep(1.3,{creep})))
+farm:reset(1.3)
+assert(not select(2,checkCreep(1.4,{creep})))
+assert(retreat:damage(1,600)==0 and retreat:damage(1.7,400)==200)
+local partner=Retreat.new()
+assert(partner:damage(1.7,400)==0)
+retreat:updateRecovery({hp=20,enemies=1,loss=200})
+assert(retreat.recovering and not partner.recovering)
+retreat:reset(0)
+assert(not retreat.recovering and retreat:damage(1.8,320)==0)
 print("Creep forecast and damage history checks passed.")
 
 -- Same handle disappears between landing and Call. No retarget or replay.
@@ -247,22 +263,23 @@ assert(lost.payload:match(' 0 1"$'))
 lost.reply("back")
 step(723)
 assert(step(723.4).payload:match(' 0 0"$'))
-local sample={[2]=1,[3]=0,[17]=690,[19]=0,[20]=0,[21]=0}
-sense.reset()
-assert(not sense.exposed(719,sample,true))
-assert(sense.exposed(720,sample,false))
-sample[2]=0
-assert(not sense.exposed(720.1,sample,true))
-sample[2]=1
-assert(sense.exposed(721,sample,true))
-sample[2]=0
-assert(sense.exposed(723.499,sample,true))
-assert(not sense.exposed(723.5,sample,true))
-sample[2]=2
-assert(sense.exposed(730,sample,true))
-sense.reset()
-sample[2]=0
-assert(not sense.exposed(730.1,sample,true))
+local sample={enemies=1,allies=0,distance=690,focus=0,loss=0,deep=false}
+retreat:reset(0)
+assert(not retreat:exposed(719,sample,true))
+assert(retreat:exposed(720,sample,false))
+sample.enemies=0
+assert(not retreat:exposed(720.1,sample,true))
+sample.enemies=1
+assert(retreat:exposed(721,sample,true))
+sample.enemies=0
+assert(not partner:exposed(723.499,sample,true))
+assert(retreat:exposed(723.499,sample,true))
+assert(not retreat:exposed(723.5,sample,true))
+sample.enemies=2
+assert(retreat:exposed(730,sample,true))
+retreat:reset(0)
+sample.enemies=0
+assert(not retreat:exposed(730.1,sample,true))
 print("Retreat guard, stale order veto, expiry and life reset checks passed.")
 
 -- Do not redirect to a different creep or farm a faraway wave.
@@ -275,13 +292,20 @@ GetUnitToLocationDistance=function(a,pos)
     return math.abs(pos.x-6000)
 end
 creep.GetLocation=function() return "creep" end
-assert(sense.wave(bot,base,nil)==fronts[3])
+assert(Farm.wave(bot,base,nil)==fronts[3])
+local quiet={hp=80,deep=true,tower=false,enemies=0,loss=0}
+farm:reset(720)
+assert(not farm:offerWave(bot,base,nil,723.9,quiet))
+assert(farm:offerWave(bot,base,nil,724,quiet)==fronts[3])
+assert(not farm:offerWave(bot,base,nil,725,{hp=80,deep=true,tower=true,enemies=0,loss=0}))
+assert(not farm:offerWave(bot,base,nil,728,quiet))
+assert(other:offerWave(bot,base,nil,728,quiet)==fronts[3])
 distance=4500
-assert(sense.wave(bot,base,creep)=="creep")
+assert(Farm.wave(bot,base,creep)=="creep")
 distance=10100
-assert(sense.wave(bot,base,creep)==nil)
+assert(Farm.wave(bot,base,creep)==nil)
 IsLocationPassable=no
-assert(sense.wave(bot,base,nil)==nil)
+assert(Farm.wave(bot,base,nil)==nil)
 print("Wave range and selection checks passed.")
 
 local growth=package.loaded["mock/axe_growth"]
@@ -333,19 +357,19 @@ growth.equip(bot)
 assert(swaps==1 and slots[0]=="item_basher" and slots[8]=="item_quelling_blade")
 print("Talent tiers and safe backpack promotion checks passed.")
 
-local route=dofile("bots/axe/axe_route.lua")
+local route=package.loaded["mock/tasks/route"].new()
 local start,home,foe=Vector(0,0,0),Vector(2000,0,0),Vector(350,0,0)
 IsLocationPassable=yes
-local dest,angle,gain=route.choose(start,home,{foe},{},0)
+local dest,angle,gain=route:choose(start,home,{foe},{},0)
 assert(dest.x>0 and dest.y~=0 and angle~=0 and gain>=80)
-assert(route.choose(start,home,{Vector(-200,0,0)},{},1)==home)
-assert(route.choose(start,home,{}, {},1)==home)
-assert(route.choose(start,foe,{foe},{},1)==foe)
+assert(route:choose(start,home,{Vector(-200,0,0)},{},1)==home)
+assert(route:choose(start,home,{}, {},1)==home)
+assert(route:choose(start,foe,{foe},{},1)==foe)
 IsLocationPassable=no
-assert(route.choose(start,home,{foe},{},1)==home)
+assert(route:choose(start,home,{foe},{},1)==home)
 IsLocationPassable=yes
 GetUnitToLocationDistance=zero
-assert(route.choose(start,home,{foe},{unit()},1)==home)
+assert(route:choose(start,home,{foe},{unit()},1)==home)
 bot.GetLocation=function() return start end
 bot.GetNearbyHeroes=function() return {enemy} end
 enemy.GetLocation=function() return foe end
@@ -353,20 +377,20 @@ bot.GetNearbyTowers=empty
 local lines={}
 local function log(line) lines[#lines+1]=line end
 for _,mode in ipairs({"shadow","live"}) do
-    route.reset()
-    route.issue(bot,home,mode,1,"test 1 1","back",log)
+    route:reset()
+    route:issue(bot,home,mode,1,"test 1 1","back",log)
     assert((moves[#moves]==home)==(mode=="shadow"))
-    route.sample(bot,1.2,log)
+    route:sample(bot,1.2,log)
     assert(lines[#lines]:match("^MIND_ROUTE "))
-    route.sample(bot,1.4,log)
+    route:sample(bot,1.4,log)
     assert(lines[#lines]:match("^MIND_STEP "))
 end
 assert(#lines==4)
 enemy.CanBeSeen=no
 enemy.GetLocation=function() error("hidden enemy") end
-route.issue(bot,home,"live",2,"test 1 2","heal",log)
+route:issue(bot,home,"live",2,"test 1 2","heal",log)
 assert(moves[#moves]==home)
-route.reset()
-route.sample(bot,3,log)
+route:reset()
+route:sample(bot,3,log)
 assert(#lines==5)
 print("Retreat path, tower, visibility, shadow and displacement checks passed.")

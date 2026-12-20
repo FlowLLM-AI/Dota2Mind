@@ -26,6 +26,7 @@ def digest(path):
 
 def sources():
     paths = [
+        ROOT / "crates/tasks/Cargo.toml",
         HERE / "smoke.sh",
         HERE / "axe_pipeline.py",
         HERE.parent / "metadata/axe_shop.py",
@@ -33,6 +34,9 @@ def sources():
     ]
     for folder in (
         ROOT / "bots/axe",
+        ROOT / "bots/tasks",
+        ROOT / "crates/tasks/src",
+        ROOT / "crates/tasks/examples",
         ROOT / "crates/axe/src",
         ROOT / "crates/combat/src",
         HERE / "probe",
@@ -46,9 +50,46 @@ def sources():
     return {str(p.relative_to(ROOT)): digest(p) for p in sorted(paths)}
 
 
-def compile_tool(base, tmp, test=False):
+def rustc(base):
     bundled = base / "runtime/rust/bin/rustc"
-    compiler = os.getenv("RUSTC") or (bundled if bundled.exists() else "rustc")
+    return os.getenv("RUSTC") or (bundled if bundled.exists() else "rustc")
+
+
+def check_smoke_example(base, tmp):
+    lib = tmp / "libdota2mind_tasks.rlib"
+    test = tmp / "smoke-tests"
+    build = [rustc(base), "--edition=2021"]
+    subprocess.run(
+        [
+            *build,
+            "--crate-name",
+            "dota2mind_tasks",
+            "--crate-type=rlib",
+            "crates/tasks/src/lib.rs",
+            "-o",
+            lib,
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    subprocess.run(
+        [
+            *build,
+            "--test",
+            "--extern",
+            f"dota2mind_tasks={lib}",
+            "crates/tasks/examples/smoke.rs",
+            "-o",
+            test,
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    subprocess.run([test, "--test-threads", "1"], check=True)
+
+
+def compile_tool(base, tmp, test=False):
+    compiler = rustc(base)
     out = tmp / ("test" if test else "replay")
     subprocess.run(
         [
@@ -82,6 +123,7 @@ def preflight(base, tmp, history):
         ],
         check=True,
     )
+    check_smoke_example(base, tmp)
     subprocess.run([compile_tool(base, tmp, True), "--test-threads", "1"], check=True)
     tool = compile_tool(base, tmp)
     old = axe_report.report(tool, history, compare=True)

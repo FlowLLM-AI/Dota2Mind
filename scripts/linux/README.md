@@ -629,6 +629,31 @@ bash scripts/linux/smoke.sh --axe --full --growth --guard --timescale 32
 
 **对照撤退保护。** 对版本 2、3、4 的日志，在上面的子 shell 内增加 `python3 -IB scripts/linux/probe/axe_report.py "$tmp/axe" "$run" --compare-guard`。该选项只输出对照结果，不写回比赛记录。已有告警仍会返回非零退出码。`live_guard` 标明原局是否开了保护，两种方向都按“关闭 → 开启”报告。`baseline` 是关闭时的动作数，`changed_to_back` 是变为撤退的动作数。`changed_with_live_sent` 仅统计原局有提交回执的变化。`isolated_deaths` 列出最后一次观测没有队友的阵亡及其前 10 秒内有变化的请求序号，时间锚点是最后一次观测。`first_visible_enemy_seq`、`first_retreat_sent_seq` 分别记录窗口内首次看见敌人的序号和首次实际提交后撤或回泉的序号。`resumed_orders` 是此后又提交的走线、集合、收兵或补刀指令。这些序号可用 `--seq` 复核，不能仅凭指令推断走位方向或损失的正补。
 
+<a id="task-parity"></a>
+
+**复核任务拆分。** 在项目根目录执行。`run` 选择已结算且有版本 2 及以上观测的斧王对局。`check` 校验 Lua、Python、Rust、离线三人开雾分工与历史决策，不启动游戏。`axe_parity.py` 可在最后追加其他对局目录，支持包括旧版在内的四种协议。只使用可信的源码和二进制。
+
+```bash
+(
+  set -eo pipefail
+  : "${run:?请先设置运行目录}"
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  python3 -IB scripts/linux/axe_pipeline.py check --history "$run"
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  git archive 49faa0c crates scripts/linux/probe/http.rs | tar -x -C "$tmp"
+  "$compiler" --edition=2021 -O "$tmp/crates/axe/src/main.rs" -o "$tmp/before"
+  "$compiler" --edition=2021 -O crates/axe/src/main.rs -o "$tmp/after"
+  python3 -IB scripts/linux/probe/axe_parity.py "$tmp/before" "$tmp/after" "$run"
+  python3 -IB scripts/linux/probe/axe_report.py "$tmp/after" "$run" --tasks
+)
+```
+
+第一条复盘逐行比较旧版单线程、新版自动线程的动作和两项风险计数，再检查并行重放有没有打乱顺序。只排除耗时差异。后续有意修改策略时按实验目标分析差异，不应强求与 `49faa0c` 相同。
+
+第二条复盘按装备栏首次采到跳刀时的请求序号切分，之后发出的请求归到 `blink_seen`。采样有间隔，`blink_unseen` 只表示还没采到。`blink_offers` 统计 Lua 提供的跳入机会，旧协议缺字段时为 `null`。`blink_outcomes` 按这批机会实际收到的动作及回执分组。`blink_samples` 列出请求序号、最近敌人距离、两种往返时间、回执和接吼状态，可配合 `--seq` 逐条追查。`submitted` 按动作统计发育与走线、撤退与回泉、吼与跳入、其他四类已提交指令。单次吼也可能用于反手，不能由此推断战术意图。`vetoes`、`missing_reply` 单列被拒动作和没有有效回执的请求。`chains` 是跳后接吼的后续状态，不额外加一次提交。此命令不覆盖 `axe.json`。
+
 **比较多核速度。** 用新版已完赛的目录，运行时不会开局。基准从 1 线程测到本机自动上限，每档四轮，单独比较确实进行了推演的请求。它要求每个线程档位的动作和两项风险计数逐行一致。原版十二字段日志只能用上面的回放命令复核。
 
 ```bash

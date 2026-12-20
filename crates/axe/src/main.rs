@@ -1,11 +1,10 @@
 //! One stateless decision per visible observation. Same function live and offline.
 #[path = "../../../scripts/linux/probe/http.rs"]
 mod http;
-#[allow(dead_code)]
-#[path = "../../combat/src/lib.rs"]
-mod combat;
+#[path = "../../tasks/src/lib.rs"]
+mod tasks;
 mod policy;
-mod risk;
+use tasks::risk;
 use std::time::Instant;
 use std::io::{self, BufRead, Write};
 use std::thread;

@@ -246,7 +246,69 @@ def compare_guard(inputs, times, decisions, receipts, deaths, replay):
     )
 
 
-def audit(lines, run, replay, trace=None, service=None, compare=False):
+def task_windows(inputs, receipts, chains, seen_at, latency):
+    """Use request order, even when inventory sampling and callbacks interleave."""
+    families = {
+        "farm": {"last", "farm", "lane", "wave", "group", "push"},
+        "retreat": {"heal", "back"},
+        "initiate": {"call", "blink"},
+        "other": {"blade", "fight", "hunger", "mail"},
+    }
+    windows = {}
+    has_blink_field = len(inputs[0].split()) >= 29
+    for seq, row in enumerate(inputs, 1):
+        phase = (
+            "blink_seen" if seen_at is not None and seq > seen_at else "blink_unseen"
+        )
+        if phase not in windows:
+            windows[phase] = dict(
+                first_seq=seq,
+                observations=0,
+                missing_reply=0,
+                blink_offers=0 if has_blink_field else None,
+                blink_outcomes=Counter() if has_blink_field else None,
+                blink_samples=[],
+                submitted=Counter(),
+                actions=Counter(),
+                vetoes=Counter(),
+                chains=Counter(),
+            )
+        bucket = windows[phase]
+        bucket["observations"] += 1
+        fields = row.split()
+        if has_blink_field and fields[28] == "1":
+            bucket["blink_offers"] += 1
+            outcome = "/".join(receipts[seq]) if seq in receipts else "no_reply"
+            bucket["blink_outcomes"][outcome] += 1
+            wall, game = latency.get(seq, (None, None))
+            bucket["blink_samples"].append(
+                dict(
+                    seq=seq,
+                    outcome=outcome,
+                    nearest=int(fields[19]),
+                    wall_ms=wall,
+                    game_ms=game,
+                    chain=chains.get(seq),
+                )
+            )
+        if seq not in receipts:
+            bucket["missing_reply"] += 1
+            continue
+        action, outcome = receipts[seq]
+        if outcome != "sent":
+            bucket["vetoes"][outcome] += 1
+            continue
+        family = next((k for k, names in families.items() if action in names), None)
+        require(family is not None, "unclassified submitted action")
+        bucket["submitted"][family] += 1
+        bucket["actions"][action] += 1
+        if seq in chains:
+            bucket["chains"][chains[seq]] += 1
+    return windows
+
+
+def audit(lines, run, replay, trace=None, service=None, compare=False, tasks=False):
+    blink_seen_at = None
     inputs, receipts, casts = [], {}, {}
     latency, chains, forecasts = {}, {}, set()
     width = None
@@ -441,6 +503,8 @@ def audit(lines, run, replay, trace=None, service=None, compare=False):
             )
             for item in status[-1]["equipped"]:
                 equipment.setdefault(item, float(t))
+                if item == "item_blink" and blink_seen_at is None:
+                    blink_seen_at = seq
         elif event in ("AXE_LEVEL", "AXE_BUY"):
             require(active and int(fields[0]) == life, "misplaced progression")
             if event == "AXE_BUY":
@@ -531,7 +595,7 @@ def audit(lines, run, replay, trace=None, service=None, compare=False):
             receipt=outcome,
             spell_evidence=casts.get(trace),
         )
-    return dict(
+    result = dict(
         trace=example,
         guard_comparison=comparison,
         teammate_only_warnings=restricted,
@@ -564,6 +628,11 @@ def audit(lines, run, replay, trace=None, service=None, compare=False):
         level_orders=levels,
         trained=trained,
     )
+    if tasks:
+        result["task_windows"] = task_windows(
+            inputs, receipts, chains, blink_seen_at, latency
+        )
+    return result
 
 
 def check_shop(folder, game, result):
@@ -583,7 +652,7 @@ def check_shop(folder, game, result):
     return []
 
 
-def report(binary, folder, trace=None, compare=False):
+def report(binary, folder, trace=None, compare=False, tasks=False):
     game = match.summarize(folder, write=False)
     require(
         game["completed"] and game["lineup"] == "axe", "expected a completed Axe match"
@@ -618,7 +687,7 @@ def report(binary, folder, trace=None, compare=False):
             return cpu
 
     with (folder / "stdout.log").open(errors="replace") as f:
-        result = audit(f, folder.name, replay, trace, service, compare)
+        result = audit(f, folder.name, replay, trace, service, compare, tasks)
     warnings = check_shop(folder, game, result)
     if (
         "item_recipe_blade_mail" in result["purchases"]
@@ -647,6 +716,11 @@ if __name__ == "__main__":
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--save", action="store_true")
     output.add_argument(
+        "--tasks",
+        action="store_true",
+        help="Group verified orders before and after Blink first appears in inventory",
+    )
+    output.add_argument(
         "--compare-guard",
         action="store_true",
         help="Compare retreat decisions on the same recorded inputs",
@@ -656,7 +730,18 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     try:
-        data = report(args.binary.resolve(), args.folder, args.seq, args.compare_guard)
+        data = report(
+            args.binary.resolve(), args.folder, args.seq, args.compare_guard, args.tasks
+        )
+        if args.tasks:
+            data = dict(
+                run=args.folder.name,
+                observations=data["observations"],
+                score=data["score"],
+                first_equipped=data["first_equipped"],
+                task_windows=data["task_windows"],
+                warnings=data["warnings"],
+            )
         if args.compare_guard:
             data = dict(
                 run=args.folder.name,

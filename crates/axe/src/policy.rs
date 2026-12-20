@@ -1,4 +1,4 @@
-use super::{combat, risk::{Pool, Risk, Threat, CASES}};
+use super::tasks::{combat, farm, initiate, retreat, risk::{Pool, Risk, Threat}, Situation};
 
 pub struct Decision {
     pub reply: String,
@@ -36,55 +36,50 @@ pub fn choose(pool: &mut Pool, run: &str, row: &str) -> Option<Decision> {
     let [hp, enemies, allies, recover, tower, blade, call, hunger, last, fight, creep, push,
          _, health, max_hp, _, distance, dps, focus, recent_loss, isolated, target_hp,
          damage, grave, mail, blink] = v.map(|x| x as u32);
+    let s = Situation {
+        health_pct: hp, isolated: isolated == 1,
+        threat: Threat { hp: health, max_hp, armor10: v[15], distance,
+            dps, focus, recent_loss, enemies, allies },
+    };
     let mut risk = None;
-    let action = if recover == 1 || hp <= 22 {
-        "heal"
-    } else if tower == 1 {
-        "back"
+    let action = if let Some(plan) = retreat::emergency(hp, recover == 1, tower == 1) {
+        match plan {
+            retreat::Emergency::Recover => "heal",
+            retreat::Emergency::LeaveTower => "back",
+        }
     } else if blade == 1 && damage > 0 &&
         combat::hit(target_hp, combat::Spell::Blade(damage), grave == 1).executed {
         "blade"
     } else {
-        let outnumbered = enemies > allies + 1;
-        let alone = allies == 0;
-        let mut danger = false;
-        if enemies > 0 {
-            let r = pool.evaluate(Threat { hp: health, max_hp, armor10: v[15], distance,
-                dps, focus, recent_loss, enemies, allies });
-            danger = r.hold * 4 >= CASES && (r.leave < r.hold || hp <= 40);
-            risk = Some(r);
-        }
-        // A second ally or a supported 2v1 releases only the fog guard.
-        // Other risk checks still apply.
-        let guard = recently_exposed && (alone || (allies == 1 && enemies != 1));
-        let withdraw = danger || guard
-            || (alone && enemies > 0 && (hp < 60 || isolated == 1))
-            || (outnumbered && (hp < 78 || alone))
-            || (enemies > 0 && recent_loss * 5 >= max_hp && hp < 70);
-        if mail == 1 && (focus > 0 || recent_loss > 0 || call == 1) && hp >= 35 {
+        let assessment = retreat::assess(pool, s, recently_exposed);
+        risk = assessment.risk;
+        let control = initiate::Control {
+            in_range: call == 1, can_close: blink == 1, min_entry_hp: 68,
+        };
+        if mail == 1 && (focus > 0 || recent_loss > 0 || control.in_range) && hp >= 35 {
             "mail"
-        } else if withdraw {
+        } else if assessment.withdraw {
             "back"
-        } else if call == 1 {
-            "call"
-        } else if blink == 1 && !alone && !outnumbered && hp >= 68 {
-            "blink"
-        } else if last == 1 {
-            "last"
-        } else if hunger == 1 {
-            "hunger"
-        } else if fight == 1 && !alone && hp >= 50 {
-            "fight"
-        } else if isolated == 1 && wave && enemies == 0 && hp >= 60 && recent_loss == 0 {
-            if creep == 1 { "farm" } else { "wave" }
-        } else if isolated == 1 {
-            "group"
-        } else if creep == 1 {
-            "farm"
-        } else if push == 1 && !alone {
-            "push"
+        } else if let Some(plan) = initiate::choose(s, control) {
+            match plan {
+                initiate::Plan::Direct => "call",
+                initiate::Plan::CloseThenControl => "blink",
+            }
         } else {
-            "lane"
+            // The hero owns cross-task priority. Only a last hit outranks harassment.
+            let offers = farm::Opportunities {
+                last_hit: last == 1, creep: creep == 1, building: push == 1, wave,
+            };
+            match farm::choose(s, offers) {
+                farm::Plan::LastHit => "last",
+                _ if hunger == 1 => "hunger",
+                _ if fight == 1 && allies > 0 && hp >= 50 => "fight",
+                farm::Plan::Clear => "farm",
+                farm::Plan::ApproachWave => "wave",
+                farm::Plan::Regroup => "group",
+                farm::Plan::Push => "push",
+                farm::Plan::Lane => "lane",
+            }
         }
     };
     Some(Decision { reply: format!("{run} {life} {seq} {action}"), risk })

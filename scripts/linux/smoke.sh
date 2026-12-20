@@ -211,6 +211,8 @@ fi
 cpu_limit=4
 if [[ $lineup == axe || $lineup == axe_drill ]]; then
     cp "$here"/../../bots/axe/*.lua "$d/vscripts/bots/"
+    mkdir "$d/vscripts/bots/tasks"
+    cp "$here"/../../bots/tasks/*.lua "$d/vscripts/bots/tasks/"
     printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/axe_run.lua"
     "$compiler" --edition=2021 -O "$here/../../crates/axe/src/main.rs" -o "$d/axe"
     cpu_limit=$("$d/axe" --auto-threads)
@@ -271,6 +273,7 @@ fi
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
         if [[ $LINEUP == axe || $LINEUP == axe_drill ]]; then
+            for f in /case/vscripts/bots/tasks/*.lua; do luac5.2 -p "$f" || exit 1; done
             available=$(/case/axe --auto-threads) || exit 1
             requested=$(cat /case/threads-requested) || exit 1
             limit=$(cat /case/cpu-limit) || exit 1

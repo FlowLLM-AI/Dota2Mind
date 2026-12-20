@@ -10,6 +10,7 @@ from probe.axe_report import (
     check_cpu,
     compare_guard,
     exposure_deadline,
+    task_windows,
     thread_config,
 )
 
@@ -98,6 +99,62 @@ class CpuAuditTests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 audit(bad, "test", replay)
+
+    def test_inventory_boundary_is_at_request_and_cannot_split_a_chain(self):
+        rows = blink()
+        rows.insert(3, "AXE_STATUS 1 1 1.01 12 880 120 0 item_blink")
+        rows[-1:-1] = [
+            "AXE_IN 2.00 test 1 2 88 1 1 0 0 0 0 0 0 0 0 0 2 880 1000 55 700 80 0 0 0 505 0 0 0 0",
+            "AXE_LATENCY test 1 2 30 60",
+            "AXE_OUT test 1 2 back unsafe",
+        ]
+
+        def choices(_):
+            return ["test 1 1 blink", "test 1 2 back"]
+
+        self.assertNotIn("task_windows", audit(rows, "test", choices))
+        windows = audit(rows, "test", choices, tasks=True)["task_windows"]
+        early, late = windows["blink_unseen"], windows["blink_seen"]
+        self.assertEqual(early["submitted"], {"initiate": 1})
+        self.assertEqual(early["chains"], {"cooldown": 1})
+        self.assertEqual(early["blink_offers"], 1)
+        self.assertEqual(early["blink_outcomes"], {"blink/sent": 1})
+        self.assertEqual(
+            early["blink_samples"],
+            [
+                dict(
+                    seq=1,
+                    outcome="blink/sent",
+                    nearest=700,
+                    wall_ms=23,
+                    game_ms=110,
+                    chain="cooldown",
+                )
+            ],
+        )
+        self.assertEqual(late["first_seq"], 2)
+        self.assertEqual(late["blink_offers"], 0)
+        self.assertFalse(late["submitted"])
+        self.assertEqual(late["vetoes"], {"unsafe": 1})
+
+    def test_offers_can_be_preempted_rejected_or_interrupted(self):
+        rows = [blink()[2].split(" ", 2)[-1]] * 3
+        orders = {1: ("mail", "sent"), 2: ("blink", "changed")}
+        late = task_windows(rows, orders, {}, 0, {})["blink_seen"]
+        self.assertEqual(late["blink_offers"], 3)
+        self.assertEqual(
+            late["blink_outcomes"], {"mail/sent": 1, "blink/changed": 1, "no_reply": 1}
+        )
+
+    def test_legacy_missing_and_distinct_order_groups(self):
+        rows = ["test 1 1 " + "0 " * 12] * 4
+        orders = {1: ("last", "sent"), 3: ("heal", "sent"), 4: ("mail", "sent")}
+        windows = task_windows(rows, orders, {}, None, {})
+        self.assertNotIn("blink_seen", windows)
+        early = windows["blink_unseen"]
+        self.assertIsNone(early["blink_offers"])
+        self.assertEqual(early["submitted"], {"farm": 1, "retreat": 1, "other": 1})
+        self.assertEqual(early["missing_reply"], 1)
 
     def test_wave_protocol_and_recovery_clock(self):
         rows = blink()

@@ -1,9 +1,13 @@
 -- Short local detours only. Never query an unseen enemy or change the high-level action.
 local M = {}
-local side,untilTime,step = 0,-1,nil
+M.__index=M
 
-function M.reset()
-    side,untilTime,step=0,-1,nil
+function M.new()
+    return setmetatable({side=0,untilTime=-1},M)
+end
+
+function M:reset()
+    self.side,self.untilTime,self.step=0,-1,nil
 end
 
 local function distance(x,y)
@@ -32,7 +36,7 @@ local function safe(p,x,y,towers)
     return true
 end
 
-function M.choose(p,home,enemies,towers,t)
+function M:choose(p,home,enemies,towers,t)
     local x,y=home.x-p.x,home.y-p.y
     local d=distance(x,y)
     if #enemies==0 or d<800 then return home,0,0 end
@@ -44,16 +48,16 @@ function M.choose(p,home,enemies,towers,t)
         local dx,dy=x*c-y*s,x*s+y*c
         local extra=gap(p,dx,dy,enemies)-direct
         local value=extra-0.35*(480-480*c)
-        if t<untilTime and deg*side<0 then value=value-100 end
+        if t<self.untilTime and deg*self.side<0 then value=value-100 end
         if extra>=80 and value>score and safe(p,dx,dy,towers) then
             best,angle,gain,score=Vector(p.x+dx,p.y+dy,p.z),deg,extra,value
         end
     end
-    if angle~=0 then side,untilTime=angle,t+1.2 end
+    if angle~=0 then self.side,self.untilTime=angle,t+1.2 end
     return best,angle,gain
 end
 
-function M.issue(b,home,mode,t,key,action,log)
+function M:issue(b,home,mode,t,key,action,log)
     local p=b:GetLocation()
     local enemies,towers={},{}
     for _,u in ipairs(b:GetNearbyHeroes(1150,true,BOT_MODE_NONE) or {}) do
@@ -66,20 +70,21 @@ function M.issue(b,home,mode,t,key,action,log)
             if not u:IsNull() and u:CanBeSeen() and u:IsAlive() then towers[#towers+1]=u end
         end
     end
-    local candidate,angle,gain=M.choose(p,home,enemies,towers,t)
+    local candidate,angle,gain=self:choose(p,home,enemies,towers,t)
     local applied=mode=="live" and angle or 0
     b:Action_MoveToLocation(applied~=0 and candidate or home)
     log(string.format("MIND_ROUTE %s %.3f %s %d %d %d %.1f %.1f %.1f",key,t,action,
         #enemies,angle,applied,gain,p.x,p.y))
-    step={key=key,at=t}
+    self.step={key=key,at=t}
 end
 
 -- Sample before another move can supersede this one. Death leaves a missing sample.
-function M.sample(b,t,log)
+function M:sample(b,t,log)
+    local step=self.step
     if not step or t-step.at<0.30 then return end
     local p=b:GetLocation()
     log(string.format("MIND_STEP %s %.3f %.1f %.1f",step.key,t,p.x,p.y))
-    step=nil
+    self.step=nil
 end
 
 return M
