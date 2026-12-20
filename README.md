@@ -4,7 +4,7 @@
 
 Dota2Mind aims to coordinate five heroes in a local Dota 2 lobby. Lua handles immediate actions inside the game. A local Rust process evaluates team plans and compares possible outcomes across CPU cores.
 
-**Status · Environment validation.** The [Linux setup](scripts/linux/README.md) prepares SteamCMD and checks the game files. The first engine milestone is a one-hero test of the Lua–Rust connection. There is no playable Dota2Mind bot or benchmark result yet.
+**Status · Environment validation.** The [Linux runner](scripts/linux/README.md) plays headless OpenHyperAI 5v5 matches, records winners, swaps lineups and checks parallel throughput. Rust echoes in-game requests. Team planning and autonomous Dota2Mind heroes are still in development.
 
 [中文设计文档](docs/design.md) · [Linux 环境验证记录](docs/linux-validation.md) · [First experiment](docs/design.md#p0) · [Repository issues](https://github.com/FlowLLM-AI/Dota2Mind/issues)
 
@@ -39,4 +39,4 @@ flowchart LR
 
 Dota2Mind 的目标是让五个机器人在 Dota 2 本地房间里配合打完整局比赛。Lua 负责读取局面、执行动作和紧急避险，Rust 负责团队决策和多核并行推演。
 
-项目目前处于设计阶段。第一步是实测游戏与本地 Rust 服务之间的通信延迟，并验证断连时英雄仍能行动。详见[设计文档](docs/design.md)。
+目前已在 Linux 上跑通 OpenHyperAI 无界面 5v5 自动结算、换边和多实例测试。Rust 现阶段只做本机回显，团队推演和断连避险仍待验证。详见[完整对战实测](docs/full-matches.md)和[设计文档](docs/design.md)。

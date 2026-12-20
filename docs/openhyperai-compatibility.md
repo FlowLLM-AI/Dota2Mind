@@ -113,7 +113,7 @@ done
 
 [游走](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_roam_generic.lua#L152-L157)、[对线](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/override_generic/mode_laning_generic.lua#L70-L75)和[通用物品回调](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L1045-L1049)都可能发出吃树指令。在运行副本中复用 [TryTango](../scripts/linux/probe/tango.lua)，出手前核对英雄存活、物品类型、可用状态、持续回血效果和树的编号。同一英雄对同一棵树，按走到施法距离所需时间再加 0.5 个游戏秒限制重发，最长 2.5 秒。这个窗口是可调整的经验值，移动被打断时可能推迟重试。补刀斧沿用原有逻辑。
 
-单位死亡、物品仍在储藏处、技能冷却等拒单仍需按动作来源核对。日志中的 `account 0` 不能确定具体英雄。下一步要在完整局中验证敌法师获得魔晶前后、Kez 切换武器前后，以及换边时的动作归属和胜负。复跑方式见[运行说明](../scripts/linux/README.md)，速度对照见[Linux 验证记录](linux-validation.md)。
+单位死亡、物品仍在储藏处、技能冷却等拒单仍需按动作来源核对。日志中的 `account 0` 不能确定具体英雄。现已验证[完整局与自动换边](full-matches.md)，尚未逐动作验证敌法师获得魔晶前后、Kez 切换武器前后的行为。复跑方式见[运行说明](../scripts/linux/README.md)，速度对照见[Linux 验证记录](linux-validation.md)。
 
 ## 完整局暴露的野区切换错误
 
