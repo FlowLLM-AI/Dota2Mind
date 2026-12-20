@@ -1,0 +1,125 @@
+//! Single-match two-hero experiment. Only one active plan, no shared state across games.
+mod http;
+use std::{env, io, net::TcpListener, thread, time::Duration};
+
+#[derive(Default)]
+struct Plan {
+    id: u32,
+    last: [u32; 3],
+    support: bool,
+    started: bool,
+    hit: bool,
+    issued: bool,
+    revoked: bool,
+}
+
+impl Plan {
+    fn handle(&mut self, body: &str, run: &str) -> Option<(String, u64)> {
+        let prefix = format!("[1,\"{run}\",2,");
+        let fields = body.strip_prefix(&prefix)?.strip_suffix(']')?;
+        let mut parts = fields.split(',');
+        let player = parts.next()?.parse::<usize>().ok()?;
+        let seq = parts.next()?.parse::<u32>().ok()?;
+        let id = parts.next()?.parse::<u32>().ok()?;
+        if parts.next()? != "6" { return None; }
+        let event = parts.next()?.strip_prefix('"')?.strip_suffix('"')?;
+        let header = format!("{prefix}{player},{seq},{id},6,");
+        if !(1..=2).contains(&player) || !(1..=3).contains(&id)
+            || id < self.id || id > self.id + 1 || seq <= self.last[player]
+            || !body.starts_with(&header) || parts.next().is_some() { return None; }
+        match (player, event) {
+            (1, "ready" | "check" | "status" | "cooldown") |
+            (2, "ready" | "hit" | "status") | (_, "cancel") => (),
+            _ => return None,
+        }
+        if id != self.id {
+            if event != "ready" { return None; }
+            *self = Plan { id, last: self.last, ..Plan::default() };
+        }
+        self.last[player] = seq;
+        if event == "cancel" { self.revoked = true; }
+        let action = if self.revoked {
+            "stop"
+        } else {
+            match (player, event) {
+                (1, "ready") => { self.support = true; "wait" }
+                (2, "ready") if self.support && !self.started => { self.started = true; "blink" }
+                (2, "hit") if self.started => { self.hit = true; "ack" }
+                (1, "check") if self.hit && !self.issued => { self.issued = true; "follow" }
+                (1, "cooldown") if self.issued => "ack",
+                (_, "status") if self.issued => "issued",
+                _ => "wait",
+            }
+        };
+        // Inject transport delay only after making the decision.
+        let delay = if id > 1 && action == "follow" { 105 } else { 0 };
+        println!("decision {id} {player} {seq} \"{event}\" {action} {delay}");
+        Some((format!("{header}\"{action}\",150]"), delay))
+    }
+}
+
+fn main() -> io::Result<()> {
+    let run = env::args().nth(1).expect("run identifier");
+    let listener = TcpListener::bind("127.0.0.1:4101")?;
+    let mut plan = Plan::default();
+    println!("ready {run}");
+    for socket in listener.incoming() {
+        let stream = socket?;
+        let body = http::read(&stream)?;
+        let Some((reply, delay)) = std::str::from_utf8(&body).ok().and_then(|s| plan.handle(s, &run)) else {
+            eprintln!("invalid request");
+            continue;
+        };
+        if delay == 0 {
+            http::reply(stream, reply.as_bytes())?;
+        } else {
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(delay));
+                if let Err(e) = http::reply(stream, reply.as_bytes()) { eprintln!("reply: {e}"); }
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(p: &mut Plan, actor: u32, seq: u32, id: u32, event: &str, expected: &str) {
+        let head = format!("[1,\"match\",2,{actor},{seq},{id},6,");
+        let (reply, _) = p.handle(&format!("{head}\"{event}\"]"), "match").unwrap();
+        assert_eq!(reply, format!("{head}\"{expected}\",150]"));
+    }
+
+    #[test]
+    fn requires_support_then_control_and_issues_once() {
+        let mut p = Plan::default();
+        request(&mut p, 2, 1, 1, "ready", "wait");
+        request(&mut p, 1, 1, 1, "ready", "wait");
+        request(&mut p, 2, 2, 1, "ready", "blink");
+        request(&mut p, 1, 2, 1, "check", "wait");
+        request(&mut p, 2, 3, 1, "hit", "ack");
+        request(&mut p, 1, 3, 1, "check", "follow");
+        request(&mut p, 1, 4, 1, "check", "wait");
+        request(&mut p, 2, 4, 1, "cancel", "stop");
+        request(&mut p, 1, 5, 1, "check", "stop");
+        request(&mut p, 2, 5, 1, "hit", "stop");
+        request(&mut p, 2, 6, 2, "ready", "wait");
+        assert!(p.handle(r#"[1,"match",2,1,6,1,6,"ready"]"#, "match").is_none());
+    }
+
+    #[test]
+    fn malformed_or_wrong_role_cannot_advance_plan() {
+        let mut p = Plan::default();
+        for body in [r#"[1,"match",2,1,1,1,6,"hit"]"#, r#"[1,"match",2,2,1,1,7,"ready"]"#,
+            r#"[1,"match",2,2,1,1,6,"ready",1]"#, r#"[1,"other",2,2,1,1,6,"ready"]"#,
+            r#"[1,"match",3,1,1,1,6,"ready"]"#, r#"[1,"match",2,1,1,2,6,"ready"]"#] {
+            assert!(p.handle(body, "match").is_none());
+        }
+        assert_eq!(p.id, 0);
+        request(&mut p, 1, 1, 1, "ready", "wait");
+        assert!(p.handle(r#"[1,"match",2,1,1,1,6,"cancel"]"#, "match").is_none());
+        assert!(!p.revoked);
+    }
+}

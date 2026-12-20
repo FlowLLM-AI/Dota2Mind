@@ -200,6 +200,28 @@ python3 -B scripts/linux/probe/test_decision.py
 
 `decision.log` 记录进程号、请求、响应和退出点。`stdout.log` 的 `MIND_D` 依次为计划号、场景、事件、序号、意图或标记、游戏秒、实时时钟秒数、处理时请求年龄（毫秒）、斧王 x 和 y、目标距离、跳刀与吼的冷却、前摇、护甲、目标嘲讽、队列长度。`summary.txt` 中的 `seq=age_ms` 按处理顺序展示。参见 [01 的场景与验收结果](../../docs/01-bot-api.md#decision)。
 
+<a id="duo"></a>
+
+### 斧王和祸乱之源执行同一计划
+
+依赖与 `--decision` 相同。每次启动一个无外网的独立对局，默认请求 4×。只修改该局的脚本副本，不加载 OpenHyperAI。不要与其他阵容、`--full` 或 `--aggressive` 混用。
+
+```bash
+bash scripts/linux/smoke.sh --duo
+bash scripts/linux/smoke.sh --duo --timescale 8
+# run 取启动器打印的原始目录，保留目录名及其中两个日志
+python3 -I scripts/linux/probe/duo_report.py "$run/stdout.log"
+DUO_LOG="$run/stdout.log" python3 -B scripts/linux/probe/test_duo.py
+```
+
+[场景初始化](probe/duo_setup.lua)复用跳刀实验的斧王和狼人，另放置祸乱之源。在第 2、27、52 个游戏秒分别开始正常跟进、先手撤退和目标消失，每轮采样 6 个游戏秒。看到 `MIND_DUO_END` 即停止，含加载上限 135 秒。若改变倍速，可能改变取消信号与回包的先后。未能制造预期时序也算验收失败。
+
+[Lua](probe/duo.lua)向 [Rust](probe/duo.rs) 发送紧凑数组 `[1,"对局名",2,玩家,序号,计划,6,"事件"]`。天辉祸乱之源编号 1，斧王编号 2，目标狼人编号 6。响应保留前七项，随后是指令和有效期 150 ms。每名玩家单独递增序号。计划编号为 1 到 3。跟进查询和计划状态查询允许同时在途，各按自己的请求配对。
+
+- `duo.log` 记录 Rust 收到请求的顺序、事件、指令和注入延迟。启动失败或消息格式错误可先看此文件。
+- `stdout.log` 的 `MIND_PAIR` 记录计划、玩家、游戏秒、真实秒、事件、序号、值、坐标、目标距离、嘲讽、技能冷却、前摇、跳刀冷却和队列长度。距离 −1 表示找不到可见目标。`MIND_DUO_DAMAGE` 来自服务器伤害事件。
+- `summary.txt` 展示命中、跟进、撤退和拦截时刻。退出码为零才表示[三种场景](../../docs/02-architecture.md#duo)全部通过。脚本错误、越权读取、拒单、回包过期、缺少伤害证据或取消后误施法均无法通过。设置 `DUO_LOG` 的单测会在内存中篡改日志样本，验证错误能被发现。
+
 <a id="team"></a>
 
 ### 十人同时上报与多核基准
@@ -229,7 +251,7 @@ python3 -B scripts/linux/probe/test_team.py
   tmp=$(mktemp -d)
   compiler=${RUSTC:-rustc}
   if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
-  for p in team rollout; do
+  for p in team duo rollout; do
     "$compiler" --edition=2021 --test "scripts/linux/probe/$p.rs" -o "$tmp/$p-test"
     "$tmp/$p-test"
   done

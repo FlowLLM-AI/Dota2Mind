@@ -1,0 +1,195 @@
+-- Private fixture. Only Axe and Bane communicate, through the match-local service.
+local run = require(GetScriptDirectory() .. "/run_id")
+local homes = {Vector(-1950,850,0), Vector(-2250,1350,0)}
+local back = Vector(-2410,700,0)
+local skills = {"bane_brain_sap", "axe_berserkers_call"}
+local inbox, seq, plan = {}, 0, 0
+local s = {}
+
+-- This isolated lineup creates no illusions. IsIllusion is restricted to allies.
+local function target()
+    for _, u in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+        if not u:IsNull() and u:CanBeSeen() and u:IsAlive() and u:GetPlayerID() == 6
+            and u:GetUnitName() == "npc_dota_hero_lycan" then return u end
+    end
+end
+
+local function log(event, n, value)
+    local b, u = GetBot(), target()
+    local id = b:GetPlayerID()
+    local q, p = b:GetAbilityByName(skills[id]), b:GetLocation()
+    print(string.format("MIND_PAIR %d %d %.3f %.6f %s %d %s %.1f %.1f %.1f %d %.2f %d %.2f %d",
+        plan, id, DotaTime(), RealTime(), event, n or 0, value or "-", p.x, p.y,
+        u and GetUnitToUnitDistance(b,u) or -1, u and u:HasModifier("modifier_axe_berserkers_call") and 1 or 0,
+        q:GetCooldownTimeRemaining(), q:IsInAbilityPhase() and 1 or 0,
+        id == 2 and b:GetItemInSlot(0):GetCooldownTimeRemaining() or 0, b:NumQueuedActions()))
+end
+
+local function send(event)
+    seq = seq + 1
+    local prefix = string.format('[1,"%s",2,%d,%d,%d,6,', run, GetBot():GetPlayerID(), seq, plan)
+    local p = {prefix=prefix, plan=plan, n=seq, sent=RealTime(), event=event}
+    s.pending[event] = p
+    log("send", seq, event)
+    local req = CreateHTTPRequest(":4101")
+    req:SetHTTPRequestRawPostBody("application/json", prefix .. '"' .. event .. '"]')
+    req:Send(function(reply)
+        p.body = reply and reply.Body
+        inbox[#inbox+1] = p
+    end)
+end
+
+local function stop(reason)
+    if s.stop then return end
+    s.stop = true
+    local b = GetBot()
+    log("stop", nil, reason)
+    b:Action_ClearActions(true)
+    b:Action_MoveToLocation(b:GetPlayerID() == 2 and homes[2] or back)
+    if reason ~= "ordered" then send("cancel") end
+end
+
+local function usable(b, q, u)
+    return u and not u:IsInvulnerable() and not u:IsMagicImmune() and q:IsFullyCastable()
+        and not b:IsSilenced() and not b:IsStunned()
+end
+
+local function canFollow(b, q, u)
+    return usable(b,q,u) and u:HasModifier("modifier_axe_berserkers_call")
+        and GetUnitToUnitDistance(b,u) <= q:GetCastRange()
+end
+
+local function decode(p)
+    for _, v in ipairs({"blink","ack","wait","follow","issued","stop"}) do
+        if p.body == p.prefix .. '"' .. v .. '",150]' then return v end
+    end
+    return "invalid"
+end
+
+local function consume(b, id, q, u)
+    -- Process cancellation first, including when both replies arrive on the same tick.
+    for _, p in ipairs(inbox) do
+        if p.plan == plan and decode(p) == "stop" then stop("ordered") end
+    end
+    for _, p in ipairs(inbox) do
+        local v = decode(p)
+        log("read", p.n, v)
+        if p.plan ~= plan then
+            log("prior", p.n, v)
+        elseif s.pending[p.event] ~= p or v == "invalid" then
+            stop("invalid")
+        else
+            s.pending[p.event] = nil
+            if s.stop then
+                if v == "follow" then
+                    -- Check every local cast condition without issuing an order.
+                    log("blocked", p.n, not u and "lost" or canFollow(b,q,u) and "castable" or "invalid")
+                end
+            elseif RealTime() - p.sent >= 0.150 then stop("expired")
+            elseif id == 2 and v == "blink" and p.event == "ready" and not s.jumped then
+                local dagger = b:GetItemInSlot(0)
+                if not usable(b,q,u) or not dagger:IsFullyCastable() or GetUnitToUnitDistance(b,u) > 1050
+                    or GetUnitToUnitDistance(b,u) < 600 then return stop("invalid") end
+                s.jumped, s.deadline = true, p.sent + 0.150
+                log("blink", p.n)
+                b:Action_UseAbilityOnLocation(dagger, u:GetLocation())
+            elseif id == 1 and v == "follow" and p.event == "check" and not s.cast then
+                if not canFollow(b,q,u) then return stop("invalid") end
+                s.cast = true
+                log("sap", p.n)
+                b:Action_UseAbilityOnEntity(q, u)
+            elseif id == 2 and plan == 2 and v == "issued" then
+                -- Inject a sudden retreat only once a genuine follow order is in flight.
+                stop("danger")
+            end
+        end
+    end
+end
+
+function Think()
+    if s.done or GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS then return end
+    local b, t = GetBot(), DotaTime()
+    if not b or b:IsIllusion() or not b:IsAlive() then return end
+    local id = b:GetPlayerID()
+    if id == 6 then
+        if not b:HasModifier("modifier_axe_berserkers_call") then
+            local point = Vector(-1600,1030,0)
+            if t < 50 and GetUnitToLocationDistance(b,point) > 30 then b:Action_MoveToLocation(point)
+            else b:Action_ClearActions(true) end
+        end
+        return
+    end
+    if id ~= 1 and id ~= 2 then return end
+    local q = b:GetAbilityByName(skills[id])
+    if not s.learned then
+        s.learned = true
+        if q:GetLevel() == 0 then b:ActionImmediate_LevelAbility(skills[id]) end
+        return
+    end
+    if t < 2 then return end
+    local trial = math.min(3, math.floor((t-2)/25)+1)
+    local elapsed = t - (trial-1)*25 - 2
+    if trial ~= plan then
+        plan, s = trial, {learned=true, pending={}}
+        log("start")
+    end
+    if s.ended then
+        if plan == 3 and elapsed > 7 then
+            s.done = true
+            if id == 2 then print("MIND_DUO_END ok") end
+        end
+        return
+    end
+    local u = target()
+    if not u then stop("lost") end
+    consume(b,id,q,u)
+    inbox = {}
+    for _, p in pairs(s.pending) do
+        if RealTime() - p.sent >= 0.150 then stop("timeout") end
+    end
+    if not s.stop then
+        local taunt = u and u:HasModifier("modifier_axe_berserkers_call")
+        if id == 2 then
+            local dagger = b:GetItemInSlot(0)
+            if not s.jumped and not s.pending.ready and usable(b,q,u) and dagger:IsFullyCastable() then
+                send("ready")
+            elseif s.jumped and not s.call and dagger:GetCooldownTimeRemaining() > 0 then
+                if RealTime() >= s.deadline or not usable(b,q,u)
+                    or GetUnitToUnitDistance(b,u) > q:GetSpecialValueInt("radius") then return stop("invalid") end
+                s.call = true
+                log("call")
+                b:Action_UseAbility(q)
+            elseif s.call and not s.hit and taunt and q:GetCooldownTimeRemaining() > 0
+                and b:HasModifier("modifier_axe_berserkers_call_armor") then
+                s.hit = true
+                send("hit")
+            elseif s.hit and plan == 2 and not s.pending.status then send("status") end
+        elseif not s.ready and usable(b,q,u) and GetUnitToUnitDistance(b,u) <= q:GetCastRange() then
+            s.ready = true
+            send("ready")
+        elseif s.cast then
+            if not s.effect and q:GetCooldownTimeRemaining() > 0 then
+                s.effect = true
+                send("cooldown")
+            end
+        elseif taunt and not s.pending.check then send("check")
+        elseif s.pending.check and not s.pending.status then
+            if not s.last or RealTime()-s.last >= 0.016 then
+                s.last = RealTime()
+                send("status")
+            end
+        end
+    end
+    if not s.tick or t-s.tick >= 0.10 or q:IsInAbilityPhase() ~= s.phase then
+        s.tick, s.phase = t, q:IsInAbilityPhase()
+        log("tick")
+    end
+    if elapsed >= 6 then
+        log("end")
+        s.ended = true
+        if plan < 3 then
+            b:Action_ClearActions(true)
+            b:Action_MoveToLocation(homes[id])
+        end
+    end
+end
