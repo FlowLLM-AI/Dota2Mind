@@ -2,6 +2,7 @@
 #[path = "../../metadata/metadata.rs"]
 mod metadata;
 mod facts;
+mod dynamic;
 use facts::Mode;
 mod http;
 mod tactics;
@@ -140,6 +141,14 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
+    if env::args().nth(2).as_deref() == Some("--dynamic-live") {
+        return dynamic::serve(&facts::verified_table(&Mode::Live)?, &run);
+    }
+    if run == "--dynamic" {
+        let file = env::args_os().nth(2).map(Into::into);
+        let table = facts::verified_table(&Mode::Export(file))?;
+        return dynamic::replay(&table);
+    }
     if run == "--snapshot" { println!("{}", facts::SNAPSHOT); return Ok(()); }
     if run == "--facts" {
         facts::load(Mode::Export(env::args_os().nth(2).map(Into::into)))?;

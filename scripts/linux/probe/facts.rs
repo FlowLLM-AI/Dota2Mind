@@ -37,8 +37,8 @@ fn invalid(reason: &'static str) -> io::Error {
 
 pub enum Mode { Live, Replay, Export(Option<PathBuf>) }
 
-pub fn load(mode: Mode) -> io::Result<Facts> {
-    let mut path = match &mode {
+pub fn verified_table(mode: &Mode) -> io::Result<String> {
+    let mut path = match mode {
         Mode::Export(Some(file)) => file.clone(),
         _ => env::current_exe()?.with_file_name("numbers.tsv"),
     };
@@ -55,6 +55,11 @@ pub fn load(mode: Mode) -> io::Result<Facts> {
     if !out.status.success() || out.stdout.split(|&v| v == b' ').next() != Some(FILE_SHA256.as_bytes()) {
         return Err(invalid("numbers.tsv does not match calibrated snapshot"));
     }
+    Ok(text)
+}
+
+pub fn load(mode: Mode) -> io::Result<Facts> {
+    let text = verified_table(&mode)?;
     let db = Metadata::parse(&text, BUILD.parse().unwrap()).map_err(invalid)?;
     let facts = Facts::read(&db).map_err(invalid)?;
     if matches!(mode, Mode::Export(_)) {

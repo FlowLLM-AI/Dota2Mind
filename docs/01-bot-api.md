@@ -112,7 +112,7 @@
 3. 进入 Q 的分支后，[J.GetAroundEnemyHeroList](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/jmz_func.lua#L3764-L3770) 再按吼的范围查询敌人。[打断分支](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/BotLib/hero_axe.lua#L224-L239)发现满足条件的施法者时返回高意愿。
 4. [调用方](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/BotLib/hero_axe.lua#L181-L190)准备动作队列并调用 `bot:ActionQueue_UseAbility(abilityQ)`。这是无目标施法。判断时关注的敌人不会作为参数传给吼。
 
-还要分清技能数据和策略阈值。斧王脚本会在[读取半径后按天赋追加数值](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/BotLib/hero_axe.lua#L211-L218)。本次只测到技能等级 0 和 1，未验证天赋加成是否已经包含在读数里。不能把某次半径或 `radius - 50` 固化为版本元数据。
+还要分清技能数据和策略阈值。斧王脚本会在[读取半径后按天赋追加数值](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/BotLib/hero_axe.lua#L211-L218)。原始探针只覆盖技能等级 0 和 1。后续[动态元数据实验](03-metadata.md#dynamic)在构建 `27523821` 实测，四级吼叫学范围天赋后，技能的 `radius` 从 315 变为 385。按技能槽顺序找到的第七个天赋已学，其 `GetSpecialValueInt("value")` 返回 0。按这组原生读数，脚本中的加法会得到 385，无法据此断定它重复加成。实验没有加载 OpenHyperAI 的封装。Dota2Mind 直接用当前半径，`radius - 50` 属于策略预留距离。
 
 同样，OpenHyperAI [改写的 GetHealth](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_global_overrides.lua#L408-L427) 在目标不可见时返回 666。先检查可见性，不能根据血量是否等于 666 反推可见性。真实血量也可能刚好是这个值。
 

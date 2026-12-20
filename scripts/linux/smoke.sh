@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--dynamic|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -42,7 +42,7 @@ while (( $# )); do
             lineup=team
             hz=$2
             shift ;;
-        --regression|--swapped|--api|--native|--actions|--blink|--duo|--tactics|--decision)
+        --regression|--swapped|--api|--native|--actions|--dynamic|--blink|--duo|--tactics|--decision)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
         --full) mode=full ;;
@@ -59,9 +59,10 @@ if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
 isolated=no
 if [[ $lineup == team ]]; then scale=${scale:-2}; fi
+if [[ $lineup == dynamic ]]; then scale=${scale:-8}; fi
 if [[ $lineup == duo || $lineup == tactics ]]; then scale=${scale:-4}; fi
 scale=${scale:-32}
-if [[ $lineup == native || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
+if [[ $lineup == native || $lineup == dynamic || $lineup == actions || $lineup == blink || $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
     isolated=yes
     if [[ $mode == full || $profile == aggressive ]]; then usage; fi
 fi
@@ -111,6 +112,11 @@ if [[ $isolated == yes ]]; then
         printf 'local D2MMotion = %s\n' "$motion" >> "$d/vscripts/game/gameinit.lua"
         printf 'local D2MAdaptive = %s\n' "$adaptive" >> "$d/vscripts/game/gameinit.lua"
         cat "$here/probe/blink_setup.lua" "$here/probe/$setup.lua" >> "$d/vscripts/game/gameinit.lua"
+    elif [[ $lineup == dynamic ]]; then
+        printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/run_id.lua"
+        cp "$here/probe/dynamic.lua" "$d/vscripts/bots/bot_generic.lua"
+        printf '\n' >> "$d/vscripts/game/gameinit.lua"
+        cat "$here/probe/dynamic_setup.lua" >> "$d/vscripts/game/gameinit.lua"
     elif [[ $lineup == actions ]]; then
         cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
     elif [[ $lineup == blink || $lineup == decision ]]; then
@@ -141,16 +147,16 @@ echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
-elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == team ]]; then
+elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $lineup == dynamic || $lineup == team ]]; then
     src=$lineup
-    if [[ $lineup == tactics ]]; then src=duo; fi
+    if [[ $lineup == tactics || $lineup == dynamic ]]; then src=duo; fi
     "$compiler" --edition=2021 -O "$here/probe/$src.rs" -o "$d/$lineup"
-    if [[ $lineup == tactics && $(<"$d/build-id") != "$("$d/tactics" --build)" ]]; then
-        echo "Recalibrate tactics for this Dota build." >&2
-        exit 1
-    fi
-    if [[ $lineup == tactics ]]; then
-        snapshot=$("$d/tactics" --snapshot)
+    if [[ $lineup == tactics || $lineup == dynamic ]]; then
+        if [[ $(<"$d/build-id") != "$("$d/$lineup" --build)" ]]; then
+            echo "Recalibrate for this Dota build." >&2
+            exit 1
+        fi
+        snapshot=$("$d/$lineup" --snapshot)
         archive="$base/metadata/$snapshot"
         if [[ ! -d $archive ]]; then
             # Paired launches may both need the first extraction.
@@ -163,7 +169,7 @@ elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $lineup =
         [[ -d $archive ]] || { echo "Missing calibrated snapshot $snapshot" >&2; exit 1; }
         python3 -B "$here/../metadata/verify.py" "$archive" --game game
         cp "$archive/numbers.tsv" "$d/numbers.tsv"
-        "$d/tactics" --facts > "$d/vscripts/bots/facts.lua"
+        if [[ $lineup == tactics ]]; then "$d/tactics" --facts > "$d/vscripts/bots/facts.lua"; fi
         echo "snapshot=$snapshot"
     fi
 fi
@@ -178,8 +184,10 @@ fi
         if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
-            if [[ $LINEUP == duo || $LINEUP == tactics ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
-            if [[ $LINEUP == tactics ]]; then
+            if [[ $LINEUP == duo || $LINEUP == tactics || $LINEUP == dynamic ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
+            if [[ $LINEUP == dynamic ]]; then
+                /case/dynamic "$MATCH_ID" --dynamic-live >/case/dynamic.log 2>&1 &
+            elif [[ $LINEUP == tactics ]]; then
                 /case/tactics "$MATCH_ID" --tactics "$(cat /case/build-id)" "$ARM" "$EXPERIMENT" >/case/tactics.log 2>&1 &
             elif [[ $LINEUP == team || $LINEUP == duo ]]; then
                 "/case/$LINEUP" "$MATCH_ID" >"/case/$LINEUP.log" 2>&1 &
@@ -243,7 +251,9 @@ if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"
 fi
 if [[ $isolated == yes ]]; then
-    if [[ $experiment == adaptive ]]; then
+    if [[ $lineup == dynamic ]]; then
+        python3 -IB "$here/probe/dynamic_report.py" "$d/dynamic" "$d" | tee "$d/summary.txt"
+    elif [[ $experiment == adaptive ]]; then
         python3 -IB "$here/probe/motion.py" --adaptive check "$d/tactics" "$d" | tee "$d/summary.txt"
     elif [[ $motion == true ]]; then
         python3 -IB "$here/probe/motion.py" check "$d/tactics" "$d" | tee "$d/summary.txt"

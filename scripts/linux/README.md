@@ -222,6 +222,36 @@ DUO_LOG="$run/stdout.log" python3 -B scripts/linux/probe/test_duo.py
 - `stdout.log` 的 `MIND_PAIR` 记录计划、玩家、游戏秒、真实秒、事件、序号、值、坐标、目标距离、嘲讽、技能冷却、前摇、跳刀冷却和队列长度。距离 −1 表示找不到可见目标。`MIND_DUO_DAMAGE` 来自服务器伤害事件。
 - `summary.txt` 展示命中、跟进、撤退和拦截时刻。退出码为零才表示[三种场景](../../docs/02-architecture.md#duo)全部通过。脚本错误、越权读取、拒单、回包过期、缺少伤害证据或取消后误施法均无法通过。设置 `DUO_LOG` 的单测会在内存中篡改日志样本，验证错误能被发现。
 
+<a id="dynamic"></a>
+
+### 校验等级、天赋与装备的实际效果
+
+与先手评分共用本机安装、数值快照、Rust 编译器和容器。在项目根目录导出 `DOTA2_HOME` 后，任选一档运行。默认请求 8×。每次启动独立测试局，服务端只在对局副本里设置等级、物品和站位。
+
+```bash
+bash scripts/linux/smoke.sh --dynamic --timescale 8
+bash scripts/linux/smoke.sh --dynamic --timescale 16
+```
+
+每轮先由祸乱之源施放蚀脑，再由斧王吼叫。Bot Lua 通过回环 HTTP 发送施法前读数，收到本局、本角色和本轮的 Rust 回执才执行固定测试动作。超时 150 毫秒的回执无效。服务端单独记录命中、位移、开始冷却和嘲讽起止，不向 Rust 提供答案。
+
+查看 `summary.txt` 的 `sap_range` 与 `effective_range`、`cooldown` 与 `effective_cd`，分别比较技能接口读数和修正后的预测。`walked` 是从重置位置到蚀脑进入冷却时的净位移。原始证据在 `stdout.log`，错误可查 `dynamic.log`。详见[动态元数据实测](../../docs/03-metadata.md#dynamic)。
+
+将 `run` 指向输出的对局目录。以下命令用当前代码复核原日志，无需开新局。
+
+```bash
+(
+  set -e
+  p=scripts/linux/probe
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 -O "$p/duo.rs" -o "$tmp/trial"
+  python3 -IB "$p/dynamic_report.py" "$tmp/trial" "$run"
+  TACTICS_BIN="$tmp/trial" DYNAMIC_RUN="$run" python3 -B "$p/test_dynamic.py"
+)
+```
+
 <a id="tactics"></a>
 
 ### 先手评分与回放
