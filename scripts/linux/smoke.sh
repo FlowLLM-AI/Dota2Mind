@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--api|--native|--actions|--blink|--decision] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
@@ -13,7 +13,7 @@ profile=standard
 scale=32
 while (( $# )); do
     case "$1" in
-        --regression|--swapped|--api|--native|--actions|--blink)
+        --regression|--swapped|--api|--native|--actions|--blink|--decision)
             [[ $lineup == normal ]] || usage
             lineup=${1#--} ;;
         --full) mode=full ;;
@@ -28,7 +28,7 @@ while (( $# )); do
 done
 if [[ $lineup == api && $mode == full ]]; then usage; fi
 isolated=no
-if [[ $lineup == native || $lineup == actions || $lineup == blink ]]; then
+if [[ $lineup == native || $lineup == actions || $lineup == blink || $lineup == decision ]]; then
     isolated=yes
     if [[ $mode == full || $profile == aggressive ]]; then usage; fi
 fi
@@ -61,8 +61,14 @@ if [[ $isolated == yes ]]; then
     cp "$here/probe/native/hero_selection.lua" "$d/vscripts/bots/"
     if [[ $lineup == actions ]]; then
         cp "$here/probe/actions.lua" "$d/vscripts/bots/bot_generic.lua"
-    elif [[ $lineup == blink ]]; then
-        cp "$here/probe/blink/"*.lua "$d/vscripts/bots/"
+    elif [[ $lineup == blink || $lineup == decision ]]; then
+        cp "$here/probe/blink/"{ability_item_usage_generic,item_purchase_generic,mode_roam_generic}.lua "$d/vscripts/bots/"
+        if [[ $lineup == decision ]]; then
+            cp "$here/probe/decision.lua" "$d/vscripts/bots/blink_trial.lua"
+            printf 'return "%s"\n' "${d##*/}" > "$d/vscripts/bots/run_id.lua"
+        else
+            cp "$here/probe/blink/blink_trial.lua" "$d/vscripts/bots/"
+        fi
         printf '\n' >> "$d/vscripts/game/gameinit.lua"
         cat "$here/probe/blink_setup.lua" >> "$d/vscripts/game/gameinit.lua"
     else
@@ -83,17 +89,29 @@ echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 if [[ $isolated == no ]]; then
     "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
+elif [[ $lineup == decision ]]; then
+    "$compiler" --edition=2021 -O "$here/probe/decision.rs" -o "$d/decision"
 fi
 # shellcheck disable=SC2016
 "${runner[@]}" run --pull=never --rm --name "d2m-${d##*/}" --network none --init \
     --cpus 4 --memory=6g --pids-limit 512 --ulimit core=0 --cap-drop ALL --security-opt=no-new-privileges \
     -v "$base/game/game:/dota/game:ro" -v "$d:/case" -v "$d/vscripts:/dota/game/dota/scripts/vscripts:ro" \
     -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" -e "MODE=$mode" -e "PROFILE=$profile" \
+    -e "ISOLATED=$isolated" -e "MATCH_ID=${d##*/}" \
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
-        if [[ $LINEUP == native || $LINEUP == actions || $LINEUP == blink ]]; then
+        if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
-            if [[ $LINEUP == blink ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
+            if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
+            if [[ $LINEUP == decision ]]; then
+                (
+                    /case/decision "$MATCH_ID"
+                    if [[ $? == 75 ]]; then
+                        sleep 0.4
+                        exec /case/decision "$MATCH_ID"
+                    fi
+                ) >/case/decision.log 2>&1 &
+            fi
         else
             lua5.2 /probe/stage.lua "$LINEUP" "$MODE" "$PROFILE" || exit 1
             /case/echo >/case/echo.log 2>&1 &
@@ -111,7 +129,7 @@ fi
             +dota_surrender_on_disconnect 0 +dota_auto_surrender_all_disconnected_timeout 86400 \
             +sv_cheats 1 +host_timescale "$SCALE" +dota_force_gamemode 1 "${extra[@]}" +map dota >/case/stdout.log 2>&1 &
         pid=$!
-        if [[ $LINEUP == actions || $LINEUP == blink ]]; then
+        if [[ $ISOLATED == yes && $LINEUP != native ]]; then
             while kill -0 "$pid" 2>/dev/null; do
                 sleep 1
                 if grep -q "^MIND_${LINEUP^^}_END " /case/stdout.log; then
@@ -135,7 +153,7 @@ fi
         date +%s.%N >/case/end
         echo "$rc" > /case/exit-code
         if [[ $MODE == full ]]; then exit 0; fi
-        if [[ ( $LINEUP == actions || $LINEUP == blink ) && $rc == 143 ]]; then exit 0; fi
+        if [[ $ISOLATED == yes && $LINEUP != native && $rc == 143 ]]; then exit 0; fi
         if [[ $rc != 124 ]]; then exit "$rc"; fi'
 if [[ $mode == full ]]; then
     exec python3 -I "$here/probe/match.py" "$d"

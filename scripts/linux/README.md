@@ -170,6 +170,36 @@ python3 -B scripts/linux/probe/test_blink.py  # 离线测试
 
 [报告](probe/blink_report.py)要求六个场景均符合[预期轨迹](../../docs/01-bot-api.md#blink)。`near_lag` 是落地后附近列表首次返回狼人的游戏秒差，`-` 表示没有跳，`missing` 表示未观测到。`hit` 表示同时观察到嘲讽和施法效果。`unsafe` 是故意绕过保护的对照，预期观察到旧吼命中、未撤离。缺场景、脚本异常、越权读取、引擎拒单或超时未完成都无法通过。启动器看到 `MIND_BLINK_END` 后终止本局进程，上限 135 秒。
 
+### Rust 决策、乱序和断连
+
+```bash
+bash scripts/linux/smoke.sh --decision --timescale 16
+# 把 run 设置为启动时打印的原始目录。验收也会读取同目录的 decision.log
+python3 -I scripts/linux/probe/decision_report.py "$run/stdout.log"
+python3 -B scripts/linux/probe/test_decision.py
+(
+  set -e
+  tmp=$(mktemp -d)
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  "$compiler" --edition=2021 --test scripts/linux/probe/decision.rs -o "$tmp/tests"
+  "$tmp/tests"
+)
+```
+
+使用和 `--blink` 相同的游戏场景，另需宿主机 Rust 1.65 以上和 Python 3.6 以上。启动器优先使用 `RUSTC`，也会查找 `$DOTA2_HOME/runtime/rust/bin/rustc`。每场测试独占容器和回环地址，不依赖 OpenHyperAI。不能与其他阵容、`--full` 或 `--aggressive` 组合。
+
+[Lua](probe/decision.lua)通过 `CreateHTTPRequest(":4101")` 向本局 [Rust 进程](probe/decision.rs)发送 HTTP POST。只接受本测试的紧凑 JSON 数组，字段顺序固定。对局标识取运行目录名，复核时需保留这个名字。
+
+| 方向 | 数组字段，按传输顺序 |
+| --- | --- |
+| Lua → Rust | 版本 1、对局、阵营 2、英雄玩家 2、序号、计划号、目标玩家 6、距离整数、跳刀就绪、吼就绪、危险标记。后三项用 0 或 1。 |
+| Rust → Lua | 相同的前七项、意图（`initiate`、`retreat` 或 `hold`）、有效期 150 ms。 |
+
+故障只作用于本局测试服务。Rust 对序号 2、3、6 分别延迟 350、70、70 ms。收到 7 后退出，启动器等 0.4 秒重启一次。Lua 通过新观测 8 验证恢复。实际经过的时间以 Lua 发送和处理时的 `RealTime()` 为准。这个模式会故意让请求重叠。
+
+`decision.log` 记录进程号、请求、响应和退出点。`stdout.log` 的 `MIND_D` 依次为计划号、场景、事件、序号、意图或标记、游戏秒、实时时钟秒数、处理时请求年龄（毫秒）、斧王 x 和 y、目标距离、跳刀与吼的冷却、前摇、护甲、目标嘲讽、队列长度。`summary.txt` 中的 `seq=age_ms` 按处理顺序展示。参见 [01 的场景与验收结果](../../docs/01-bot-api.md#decision)。
+
 ## 7. 自动完赛、换边和多实例测试
 
 复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。
