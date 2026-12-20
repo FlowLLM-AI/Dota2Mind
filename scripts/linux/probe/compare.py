@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from duo_report import ERRORS, check_trace, one, pair_messages, parse, require
-from tactics_report import replay
+from tactics_report import metadata_files, replay
 
 Outcome = namedtuple("Outcome", "controlled total taken control_ms")
 ARMS = ("now", "later", "retreat")
@@ -149,6 +149,7 @@ def read(binary, folder):
     results = [trial(i, arm, rows, marks[i], log[i]) for i in marks]
     files = ["timescale", "build-id", "tactics", "vscripts/game/gameinit.lua", "vscripts/bots/bot_generic.lua",
              "vscripts/bots/hero_selection.lua"]
+    files.extend(metadata_files(binary, folder))
     identity = tuple(hashlib.sha256((folder/f).read_bytes()).digest() for f in files)
     return arm, (identity, [r[0] for r in results]), [r[1] for r in results]
 

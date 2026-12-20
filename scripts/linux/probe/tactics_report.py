@@ -9,6 +9,20 @@ import duo_report as duo
 from duo_report import require, one
 
 
+def metadata_files(binary, folder):
+    """Check the archived input even when replaying with a separately built scorer."""
+    table = folder / "numbers.tsv"
+    facts = folder / "vscripts/bots/facts.lua"
+    bot = folder / "vscripts/bots/bot_generic.lua"
+    if not table.exists() and not facts.exists():
+        require(not bot.exists() or '"/facts"' not in bot.read_text(), "missing run metadata")
+        return []  # Historical runs predating snapshot integration.
+    require(table.is_file() and facts.is_file(), "incomplete run metadata")
+    expected = subprocess.check_output([binary, "--facts", str(table)], timeout=10)
+    require(facts.read_bytes() == expected, "run metadata differs from scorer")
+    return ["numbers.tsv", "vscripts/bots/facts.lua"]
+
+
 def replay(binary, inputs):
     body = "".join(f"{ready} {allowed}\n" for ready, allowed in inputs)
     lines = subprocess.check_output([binary, "--replay"], input=body.encode(), timeout=10).decode().splitlines()
@@ -121,6 +135,8 @@ def report(binary, folder):
     require(build == (folder / "build-id").read_text().strip(), "build mismatch")
     mode = (folder / "lineup").read_text().strip()
     require(mode in ("tactics", "duo"), "expected tactics or duo")
+    if mode == "tactics":
+        metadata_files(binary, folder)
     lines = (folder / "stdout.log").read_text(errors="replace").splitlines()
     service = (folder / (mode+".log")).read_text().splitlines()
     return (live if mode == "tactics" else historical)(binary, lines, service, folder.name)

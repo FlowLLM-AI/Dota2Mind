@@ -149,6 +149,23 @@ elif [[ $lineup == decision || $lineup == duo || $lineup == tactics || $lineup =
         echo "Recalibrate tactics for this Dota build." >&2
         exit 1
     fi
+    if [[ $lineup == tactics ]]; then
+        snapshot=$("$d/tactics" --snapshot)
+        archive="$base/metadata/$snapshot"
+        if [[ ! -d $archive ]]; then
+            # Paired launches may both need the first extraction.
+            ( flock -x 8
+              if [[ ! -d $archive ]]; then
+                  python3 -B "$here/../metadata/snapshot.py" game metadata
+              fi
+            ) 8>"$base/metadata.lock"
+        fi
+        [[ -d $archive ]] || { echo "Missing calibrated snapshot $snapshot" >&2; exit 1; }
+        python3 -B "$here/../metadata/verify.py" "$archive" --game game
+        cp "$archive/numbers.tsv" "$d/numbers.tsv"
+        "$d/tactics" --facts > "$d/vscripts/bots/facts.lua"
+        echo "snapshot=$snapshot"
+    fi
 fi
 # shellcheck disable=SC2016
 "${runner[@]}" run --pull=never --rm --name "d2m-${d##*/}" --network none --init \

@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import unittest
+import subprocess
+import tempfile
 
 import tactics_report as report
 
@@ -21,6 +23,27 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([s.split()[-1] for s in result[1:5]], ["blink", "hold", "blink", "stop"])
         with self.assertRaisesRegex(ValueError, "wrong match"):
             report.live(self.binary, self.lines, self.service, "different-match")
+
+    def test_archived_metadata(self):
+        original = Path(os.environ["TACTICS_RUN"]).resolve()
+        if not (original / "numbers.tsv").exists():
+            self.skipTest("legacy run")
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            table = folder / "numbers.tsv"
+            facts = folder / "vscripts/bots/facts.lua"
+            facts.parent.mkdir(parents=True)
+            facts.write_bytes((original / "vscripts/bots/facts.lua").read_bytes())
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                report.metadata_files(self.binary, folder)
+            table.write_bytes((original / table.name).read_bytes())
+            self.assertEqual(len(report.metadata_files(self.binary, folder)), 2)
+            facts.write_bytes(facts.read_bytes() + b" -- altered")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                report.metadata_files(self.binary, folder)
+            table.write_bytes(table.read_bytes() + b"\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                report.metadata_files(self.binary, folder)
 
     def test_wrong_snapshot_score_or_action(self):
         index = next(i for i, s in enumerate(self.service) if s.startswith("score 2 "))

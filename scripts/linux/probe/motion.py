@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from duo_report import ERRORS, check_trace, one, pair_messages, parse, require
-from tactics_report import replay
+from tactics_report import metadata_files, replay
 
 COOLDOWNS = (400, 1800, 2250, 3750, 2250, 2250)
 LABELS = ("out", "out", "still", "still", "short", "out")
@@ -256,6 +256,7 @@ def read(binary, folder, suite=None):
                    for i, (state, result) in enumerate(results, 1)]
     files = ["timescale","build-id","tactics","vscripts/game/gameinit.lua",
              "vscripts/bots/bot_generic.lua","vscripts/bots/hero_selection.lua"]
+    files.extend(metadata_files(binary, folder))
     identity = tuple(hashlib.sha256((folder/f).read_bytes()).digest() for f in files)
     return version, (release, identity, [v[0] for v in results]), [v[1] for v in results]
 

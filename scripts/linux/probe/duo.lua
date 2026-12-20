@@ -1,6 +1,9 @@
 -- Private fixture. Only Axe and Bane communicate, through the match-local service.
 local cfg = require(GetScriptDirectory() .. "/run_id")
 local run, scoring = cfg.run, cfg.mode == "tactics"
+local facts = scoring and require(GetScriptDirectory() .. "/facts")
+-- Keep the experimental safety margin and respect the item's actual base range.
+local blinkLimit = scoring and math.min(1050, facts.blink) or 1050
 local rounds = cfg.adaptive and 7 or cfg.motion and 6 or cfg.compare and 5 or 3
 local window = cfg.adaptive and 11 or cfg.compare and 9 or 6
 local homes = {Vector(-1950,850,0), Vector(-2250,1350,0)}
@@ -121,7 +124,7 @@ local function consume(b, id, q, u)
                 log("hold", p.n)
             elseif id == 2 and v == "blink" and p.event == "ready" and not s.jumped then
                 local dagger = b:GetItemInSlot(0)
-                if not usable(b,q,u) or not dagger:IsFullyCastable() or GetUnitToUnitDistance(b,u) > 1050
+                if not usable(b,q,u) or not dagger:IsFullyCastable() or GetUnitToUnitDistance(b,u) > blinkLimit
                     or GetUnitToUnitDistance(b,u) < 600 then return stop("invalid") end
                 s.jumped, s.deadline = true, p.sent + 0.150
                 log("blink", p.n)
@@ -162,6 +165,7 @@ function Think()
     end
     if cfg.motion and id == 1 then observe(b,t) end
     if t < 2 then return end
+    if scoring and q:GetLevel() ~= 1 then error("unexpected scoring skill level") end
     local trial = math.min(rounds, math.floor((t-2)/25)+1)
     local elapsed = t - (trial-1)*25 - 2
     if trial ~= plan then
@@ -196,7 +200,7 @@ function Think()
             local dagger = b:GetItemInSlot(0)
             if not s.jumped and not s.pending.ready and usable(b,q,u) and dagger:IsFullyCastable()
                 and (not s.review or t >= s.review) and (not s.resume or t >= s.resume) and GetUnitToUnitDistance(b,u) >= 600
-                and GetUnitToUnitDistance(b,u) <= 1050 then
+                and GetUnitToUnitDistance(b,u) <= blinkLimit then
                 send("ready")
             elseif s.jumped and not s.call and dagger:GetCooldownTimeRemaining() > 0 then
                 if RealTime() >= s.deadline or not usable(b,q,u)

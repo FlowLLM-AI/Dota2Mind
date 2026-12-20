@@ -226,7 +226,11 @@ DUO_LOG="$run/stdout.log" python3 -B scripts/linux/probe/test_duo.py
 
 ### 先手评分与回放
 
-复用双英雄实验的安装环境。在项目根目录运行，默认请求 4× 倍速。每条命令启动一场隔离测试。当前估计值只在构建 `27523821` 上做过校准，构建不一致时启动器会提示重新校准。
+复用双英雄实验的安装环境，另需宿主机和容器内的 `sha256sum`。在项目根目录运行，默认请求 4× 倍速。每条命令启动一场隔离测试。当前估计值只在构建 `27523821` 上做过校准，构建不一致时启动器会提示重新校准。
+
+**四种评分实验共用[元数据快照](../../docs/03-metadata.md#scoring)。** `--tactics`、`--compare`、`--motion`、`--adaptive` 首次运行时自动从本机游戏提取缺失的快照。请先导出安装时的 `DOTA2_HOME`。启动日志打印本次快照标识。需要检查冲突时，查看 `$DOTA2_HOME/metadata/<快照标识>/manifest.json`。校验失败时检查游戏构建、客户端版本和本地原始文件，查明差异后再更新校准数据。
+
+**复盘请保留整个对局目录。** 新记录包括 `numbers.tsv` 和 `vscripts/bots/facts.lua`。下面所有独立回放命令都使用当前仓库重新编译的程序。它优先读取可执行文件同目录的 `numbers.tsv`，若缺失则从 `$DOTA2_HOME/metadata` 读取固定版本。在没有安装游戏的 Linux 主机上，可把当局的 `numbers.tsv` 复制到新编译的 `trial` 旁。不要执行来自日志目录的未知程序。
 
 ```bash
 bash scripts/linux/smoke.sh --tactics

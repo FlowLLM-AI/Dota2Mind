@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from check import BASELINE, WATCH
-from snapshot import SCHEMA, digest, header
+from snapshot import SCHEMA, digest, header, version
 
 FIELDS = {
     "cast_ranges": "AbilityCastRange",
@@ -76,9 +76,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--baseline", type=Path, default=BASELINE)
+    parser.add_argument("--game", type=Path, help="Require this installation to match the snapshot")
     parser.add_argument("--previous", type=Path)
     args = parser.parse_args()
     meta, fields = load(args.snapshot)
+    if args.game and version(args.game) != (meta["build"], meta["client"]):
+        raise SystemExit("Snapshot and installed game versions differ")
     print(f"Verified build={meta['build']} client={meta['client']} fields={len(fields)}")
     if args.previous:
         previous, old = load(args.previous)

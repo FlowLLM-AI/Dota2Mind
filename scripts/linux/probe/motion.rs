@@ -29,7 +29,7 @@ impl Sight {
     }
 
     // Only extrapolate increasing range. Assume the taunt arrests escape at impact.
-    fn evaluate(self, ready: i32, age: i32, wait: i32) -> (i32, i32) {
+    fn evaluate(self, ready: i32, age: i32, wait: i32, damage: i32) -> (i32, i32) {
         let mut hits = 0;
         let mut sum = 0;
         for (onset, duration, lag, cost) in SAMPLES {
@@ -39,7 +39,7 @@ impl Sight {
             let timely = ready.max(lock) + lag < lock + duration;
             if reachable && timely {
                 hits += 1;
-                sum += 90;
+                sum += damage;
             }
             // Charge the full engagement cost even when follow-up fails.
             sum -= cost;
@@ -47,9 +47,9 @@ impl Sight {
         (hits, sum)
     }
 
-    pub fn decide(self, ready: u32, age: u32, can_wait: bool) -> (&'static str, String) {
-        let (hits, now) = self.evaluate(ready as i32, age as i32, 0);
-        let (later_hits, later) = self.evaluate(ready as i32, age as i32, WAIT as i32);
+    pub fn decide(self, ready: u32, age: u32, can_wait: bool, damage: i32) -> (&'static str, String) {
+        let (hits, now) = self.evaluate(ready as i32, age as i32, 0, damage);
+        let (later_hits, later) = self.evaluate(ready as i32, age as i32, WAIT as i32, damage);
         let action = if can_wait && later > now && later > 0 { "hold" }
             else if now > 0 { "blink" } else { "stop" };
         let deferred = if can_wait { format!("{later_hits} {later}") } else { "- -".into() };
@@ -59,7 +59,7 @@ impl Sight {
     }
 }
 
-pub fn replay() -> io::Result<()> {
+pub fn replay(damage: i32) -> io::Result<()> {
     let bad = || io::Error::new(io::ErrorKind::InvalidInput, "invalid motion input");
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -68,7 +68,7 @@ pub fn replay() -> io::Result<()> {
         let (ready, age, allow) = (field()?, field()?, field()?);
         let sight = Sight::parse(&mut parts).ok_or_else(bad)?;
         if ready > 60000 || age > 500 || allow > 1 || parts.next().is_some() { return Err(bad()); }
-        println!("{}", sight.decide(ready, age, allow == 1).1);
+        println!("{}", sight.decide(ready, age, allow == 1, damage).1);
     }
     Ok(())
 }
@@ -76,18 +76,19 @@ pub fn replay() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::facts::FIXTURE;
     fn sight(before: i32) -> Sight {
         Sight { span: 300, before, distance: 390, range: 625 }
     }
 
     #[test]
     fn motion_and_cost_change_choice_without_case_numbers() {
-        assert_eq!(sight(390).decide(2250, 0, true).0, "hold");
-        assert_eq!(sight(300).decide(2250, 0, true).0, "stop");
-        assert_eq!(sight(300).decide(1800, 0, true).0, "blink");
-        assert_eq!(sight(390).decide(3750, 0, true).0, "stop");
-        assert_eq!(sight(390).decide(2250, 0, false).0, "stop");
-        assert_eq!(sight(300).decide(1800, 500, true).0, "stop");
+        assert_eq!(sight(390).decide(2250, 0, true, FIXTURE.damage).0, "hold");
+        assert_eq!(sight(300).decide(2250, 0, true, FIXTURE.damage).0, "stop");
+        assert_eq!(sight(300).decide(1800, 0, true, FIXTURE.damage).0, "blink");
+        assert_eq!(sight(390).decide(3750, 0, true, FIXTURE.damage).0, "stop");
+        assert_eq!(sight(390).decide(2250, 0, false, FIXTURE.damage).0, "stop");
+        assert_eq!(sight(300).decide(1800, 500, true, FIXTURE.damage).0, "stop");
     }
 
     #[test]

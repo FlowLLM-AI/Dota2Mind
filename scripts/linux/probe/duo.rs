@@ -1,4 +1,8 @@
 //! Single-match two-hero experiment. Only one active plan, no shared state across games.
+#[path = "../../metadata/metadata.rs"]
+mod metadata;
+mod facts;
+use facts::Mode;
 mod http;
 mod tactics;
 mod motion;
@@ -24,7 +28,7 @@ impl Arm {
 struct Plan {
     id: u32,
     last: [u32; 3],
-    scoring: bool,
+    scoring: Option<facts::Facts>,
     arm: Option<Arm>,
     version: Option<u8>,
     experiment: bool,
@@ -50,7 +54,7 @@ impl Plan {
         if parts.next()? != "6" { return None; }
         let event = parts.next()?.strip_prefix('"')?.strip_suffix('"')?;
         let header = format!("{prefix}{player},{seq},{id},6,");
-        let observation = if self.scoring && event == "ready" {
+        let observation = if self.scoring.is_some() && event == "ready" {
             let time = parts.next()?.parse::<u32>().ok()?;
             let cd = parts.next()?.parse::<u32>().ok()?;
             if cd > 60000 || (player == 2 && cd != 0) { return None; }
@@ -78,28 +82,29 @@ impl Plan {
             "stop"
         } else {
             match (player, event) {
-                (1, "ready") if self.scoring => {
+                (1, "ready") if self.scoring.is_some() => {
                     if observation?.0 >= self.eta.unwrap_or_default().0 {
                         self.eta = observation;
                         self.sight = sight;
                     }
                     "wait"
                 }
-                (2, "ready") if self.scoring => {
+                (2, "ready") if self.scoring.is_some() => {
                     let (now, _) = observation?;
                     match self.eta {
                         Some((sample, cd)) if !self.started && sample <= now && now - sample <= 500
                             && self.held.map_or(true, |t| sample > t && now - t >= tactics::WAIT)
                             && self.watch.map_or(true, |(_, t)| sample > t && now - t >= adaptive::STEP) => {
                             let ready = cd.saturating_sub(now - sample);
-                            let (action, trace) = tactics::decide(ready, self.held.is_none());
+                            let facts = self.scoring?;
+                            let (action, trace) = tactics::decide(ready, self.held.is_none(), facts);
                             println!("score {id} {seq} {now} {sample} {cd} {trace}");
                             let action = if let Some(version) = self.version {
-                                let (v2, detail) = self.sight?.decide(ready, now-sample, self.held.is_none());
+                                let (v2, detail) = self.sight?.decide(ready, now-sample, self.held.is_none(), facts.damage);
                                 println!("motion {id} {seq} {detail}");
                                 if self.experiment {
                                     let elapsed = self.watch.map_or(0, |(start, _)| now-start);
-                                    let (v3, trace) = adaptive::decide(self.sight?, ready, now-sample, elapsed);
+                                    let (v3, trace) = adaptive::decide(self.sight?, ready, now-sample, elapsed, facts.damage);
                                     println!("adaptive {id} {seq} {trace}");
                                     if version == 3 { v3 } else { v2 }
                                 } else if version == 2 { v2 } else { action }
@@ -127,7 +132,7 @@ impl Plan {
             }
         };
         // Inject transport delay only after making the decision.
-        let delay = if !self.scoring && id > 1 && action == "follow" { 105 } else { 0 };
+        let delay = if self.scoring.is_none() && id > 1 && action == "follow" { 105 } else { 0 };
         println!("decision {id} {player} {seq} \"{event}\" {action} {delay}");
         Some((format!("{header}\"{action}\",150]"), delay))
     }
@@ -135,9 +140,14 @@ impl Plan {
 
 fn main() -> io::Result<()> {
     let run = env::args().nth(1).expect("run identifier");
-    if run == "--adaptive-replay" { return adaptive::replay(); }
-    if run == "--motion-replay" { return motion::replay(); }
-    if run == "--replay" { return tactics::replay(); }
+    if run == "--snapshot" { println!("{}", facts::SNAPSHOT); return Ok(()); }
+    if run == "--facts" {
+        facts::load(Mode::Export(env::args_os().nth(2).map(Into::into)))?;
+        return Ok(());
+    }
+    if run == "--adaptive-replay" { return adaptive::replay(facts::load(Mode::Replay)?.damage); }
+    if run == "--motion-replay" { return motion::replay(facts::load(Mode::Replay)?.damage); }
+    if run == "--replay" { return tactics::replay(facts::load(Mode::Replay)?); }
     let scoring = env::args().nth(2).as_deref() == Some("--tactics");
     if run == "--build" { println!("{}", tactics::BUILD); return Ok(()); }
     if scoring { assert_eq!(env::args().nth(3).as_deref(), Some(tactics::BUILD)); }
@@ -154,6 +164,7 @@ fn main() -> io::Result<()> {
         Some("retreat") if scoring => Some(Arm::Retreat),
         _ => panic!("invalid comparison arm"),
     };
+    let scoring = if scoring { Some(facts::load(Mode::Live)?) } else { None };
     let mut plan = Plan { scoring, arm, version, experiment, ..Plan::default() };
     println!("ready {run}");
     for socket in listener.incoming() {
@@ -231,7 +242,7 @@ mod scoring_tests {
     #[test]
     fn same_plan_changes_with_cooldown() {
         for (cd, action) in [(0, "blink"), (2300, "hold"), (4500, "stop")] {
-            let mut p = Plan { scoring: true, ..Plan::default() };
+            let mut p = Plan { scoring: Some(facts::FIXTURE), ..Plan::default() };
             observed(&mut p, 1, 1, 2000, cd, "wait");
             observed(&mut p, 2, 1, 2000, 0, action);
         }
@@ -239,7 +250,7 @@ mod scoring_tests {
 
     #[test]
     fn no_stale_support_or_automatic_blink_after_hold() {
-        let mut p = Plan { scoring: true, ..Plan::default() };
+        let mut p = Plan { scoring: Some(facts::FIXTURE), ..Plan::default() };
         observed(&mut p, 2, 1, 2000, 0, "wait");
         observed(&mut p, 1, 1, 2010, 0, "wait");
         observed(&mut p, 2, 2, 2001, 0, "wait");
@@ -260,7 +271,7 @@ mod comparison_tests {
     #[test]
     fn force_only_after_fresh_opportunity_and_keep_cancellation() {
         for (arm, expected) in [(Arm::Now, "blink"), (Arm::Later, "hold"), (Arm::Retreat, "stop")] {
-            let mut p = Plan { arm: Some(arm), scoring: true, ..Plan::default() };
+            let mut p = Plan { arm: Some(arm), scoring: Some(facts::FIXTURE), ..Plan::default() };
             let mut send = |body: &str, action: &str| {
                 let (reply, delay) = p.handle(body, "run").unwrap();
                 assert!(reply.ends_with(&format!(",\"{action}\",150]")));
