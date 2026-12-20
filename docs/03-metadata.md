@@ -41,7 +41,71 @@ python3 -B scripts/metadata/check.py --snapshot > "$candidate" &&
   diff -u scripts/metadata/baseline.json "$candidate"
 ```
 
-监测基线只记录受关注的官网字段。完整 VPK 快照归档和自动对战验证仍是后续工作。
+## 在对战机生成静态快照
+
+[提取脚本](../scripts/metadata/snapshot.py)读取已安装的官方客户端，找到 `pak01_dir.vpk` 下的全部 `scripts/npc/` 文件。每个文件合并预加载部分和分卷数据后校验 CRC。提取前后检查安装状态、Steam 构建和客户端版本。新快照先写临时目录，完成后再改名。同名快照逐文件比对，发现损坏就报错，保留现场。
+
+| 文件 | 用途 |
+| --- | --- |
+| `raw/` | 保留 NPC 文件原始字节，便于追溯字段、查看非数值配置和重新解析 |
+| `manifest.json` | 格式版本、构建号、客户端版本、逐文件 SHA-256、英雄和物品索引摘要、冲突与跳过项 |
+| `numbers.tsv` | 每行依次为类别、内部名、字段、数值序列。首行记录格式版本、构建、客户端、行数和正文摘要 |
+
+数据留在对战机，Git 只管理工具、监测基线和验证记录。仓库根目录运行以下命令，`DOTA2_HOME` 与现有 Linux 启动脚本共用。示例使用 Python 3.12 和 Rust 2021 edition，均只依赖标准库。
+
+```bash
+p=scripts/metadata
+python3 -B "$p/snapshot.py" "$DOTA2_HOME/game" "$DOTA2_HOME/metadata"
+# 使用上一条命令输出的目录。以下为实测快照。
+snap="$DOTA2_HOME/metadata/27523821-347c2a080616d56b"
+python3 -B "$p/verify.py" "$snap"
+```
+
+[校验脚本](../scripts/metadata/verify.py)检查目录标识、原始文件与数值表的摘要，再对比仓库里的官网基线。对比新版本时可用 `--baseline "$candidate"` 指定本次候选基线，用 `--previous "$old"` 传入旧快照，输出原文件变更和数值字段的新增、删除及修改。旧版本复核应使用当时的基线。基线与客户端不符时返回失败，两个版本的对照只用于排查。
+
+### Rust 怎样查询
+
+[读取模块](../scripts/metadata/metadata.rs)在开局前解析一次已校验的数值表，要求 Steam 构建号与对局一致。Rust 检查表头、字段数量、重复行和数值合法性。SHA-256 校验由上一步负责。查询时仅访问内存。
+
+```rust
+let db = Metadata::parse(&text, build)?;
+let damage = db.at_level("ability", "axe_culling_blade", "damage", 2);
+let radius = db.at_level("ability", "axe_berserkers_call", "radius", 4);
+let cooldowns = db.values("ability", "bane_brain_sap", "AbilityCooldown");
+```
+
+- `values` 返回完整序列。只有确认某个字段按等级排列时才用 `at_level`。等级从 1 开始，等级 0 和数组越界返回 `None`。单值视为常量，调用方负责检查技能实际等级上限。显式零保留为 `Some(0.0)`。
+- 提取顶层数值和 `AbilityValues` 中直接声明的数值或 `value`。例如吼叫半径 315 与天赋加成分开处理。动态表达式、继承默认值、命石、神杖和天赋等条件效果不自动展开。对局里的当前有效数值优先。
+- 同一个键存在不同数值时，候选值写入清单，查询返回未知。定义条目数量包含模板、天赋和通用技能。没有显式数值的定义只存原文。
+
+可用[命令行示例](../scripts/metadata/query.rs)单独验证查询。传入的构建号应来自当前对局或安装清单。
+
+```bash
+tmp=$(mktemp -d)
+compiler="${RUSTC:-$DOTA2_HOME/runtime/rust/bin/rustc}"
+"$compiler" --edition=2021 -O "$p/query.rs" -o "$tmp/query"
+"$tmp/query" "$snap/numbers.tsv" 27523821 ability axe_culling_blade damage 2
+python3 -B -m unittest discover -s "$p"
+"$compiler" --edition=2021 --test "$p/metadata.rs" -o "$tmp/tests" && "$tmp/tests"
+```
+
+### 构建 27523821 实测
+
+连续提取两次，快照标识均为 `27523821-347c2a080616d56b`。151 个原始文件和派生数据共占约 11 MiB，数值表约 1.6 MiB。两次对比无差异。
+
+| 类别 | 唯一内部名 | 有可查询数值的内部名 | 数值字段 |
+| --- | ---: | ---: | ---: |
+| 英雄（含基础模板和假人） | 130 | 130 | 3,765 |
+| 技能（含天赋等） | 1,996 | 1,788 | 13,158 |
+| 物品（含配方等） | 566 | 566 | 5,190 |
+| 单位 | 359 | 358 | 8,120 |
+| 合计 | 3,051 | 2,842 | 30,233 |
+
+**官网交叉核对。** 128 个英雄和 566 个物品的 ID、内部名与官网基线一致。25 个监测字段中 24 个数值相同。另一个是斧王狂战士之吼的施法距离。官网显示 0，配置声明无需目标且未指定距离。只有明确为无目标、没有点或单位目标标志、未定义施法距离且官网值为 `[0]` 时，才单列为不适用。该值不会作为零写入快照。
+
+**异常记录。** 7 个冲突字段涉及兽王召唤物技能、干扰者技能、卓尔游侠、物品 `item_angels_demise` 和巫妖冰柱。米波的 `AbilityDefinitions` 下还有两个直接写入的属性 `AbilityCastPoint` 和 `AbilityCastAnimation`，保留原文并跳过，避免误当成两个技能。具体键和值见清单。
+
+**当前边界。** 官网定时检查和 Linux 本地快照分开运行。尚未让对局启动器自动选择快照、改写策略参数或触发回归对战。地图、引擎内部机制和局内状态不在 NPC 快照中。
 
 ## 原始元数据 · 客户端配置
 
