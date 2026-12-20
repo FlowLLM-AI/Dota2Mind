@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# A bounded in-engine HTTP probe. No match result is inferred.
+# Shared engine launcher for a bounded probe or a full match.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression] [--timescale INTEGER]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
+mode=smoke
+profile=standard
 scale=32
 while (( $# )); do
     case "$1" in
         --regression) lineup=regression ;;
+        --swapped) lineup=swapped ;;
+        --full) mode=full ;;
+        --aggressive) profile=aggressive ;;
         --timescale)
             [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || usage
             scale=$2
@@ -34,7 +39,7 @@ if [[ -z ${RUSTC:-} && -x runtime/rust/bin/rustc ]]; then compiler=runtime/rust/
 runner=(docker)
 if ! docker info >/dev/null 2>&1; then runner=(sudo -n docker); fi
 mkdir -p runs
-d=$(mktemp -d "$base/runs/smoke-XXXXXXXX")
+d=$(mktemp -d "$base/runs/$mode-XXXXXXXX")
 echo "run=$d"
 mkdir -p "$d/vscripts" "$d/home/.steam/sdk64"
 cp -a game/game/dota/scripts/vscripts/. "$d/vscripts/"
@@ -46,6 +51,11 @@ cp -a src/oha-cb814c6/bots "$d/vscripts/"
 cp -a src/oha-cb814c6/game/. "$d/vscripts/game/"
 echo "$lineup" > "$d/lineup"
 echo "$scale" > "$d/timescale"
+echo "$profile" > "$d/profile"
+if [[ $mode == full ]]; then
+    awk '$1=="\"buildid\"" {gsub(/\"/,"",$2);print $2;exit}' game/steamapps/appmanifest_570.acf >"$d/build-id"
+    grep -Eq '^[0-9]+$' "$d/build-id" || { echo "Missing Steam build ID." >&2; exit 1; }
+fi
 echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 "$compiler" --edition=2021 -O "$here/probe/echo.rs" -o "$d/echo"
@@ -53,17 +63,42 @@ cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
 "${runner[@]}" run --pull=never --rm --name "d2m-${d##*/}" --network none --init \
     --cpus 4 --memory=6g --pids-limit 512 --ulimit core=0 --cap-drop ALL --security-opt=no-new-privileges \
     -v "$base/game/game:/dota/game:ro" -v "$d:/case" -v "$d/vscripts:/dota/game/dota/scripts/vscripts:ro" \
-    -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" \
+    -v "$here/probe:/probe:ro" -e "LINEUP=$lineup" -e "SCALE=$scale" -e "MODE=$mode" -e "PROFILE=$profile" \
     -e HOME=/case/home -e LD_LIBRARY_PATH=/dota/game/bin/linuxsteamrt64:/dota/game/dota/bin/linuxsteamrt64 \
     -e ENABLE_PATHMATCH=1 -w /dota/game "dota2mind-local:jammy-$EUID" bash -c '
-        lua5.2 /probe/stage.lua "$LINEUP" || exit 1
+        lua5.2 /probe/stage.lua "$LINEUP" "$MODE" "$PROFILE" || exit 1
         /case/echo >/case/echo.log 2>&1 &
-        timeout -k 8s 135s stdbuf -oL -eL ./bin/linuxsteamrt64/dota2 \
+        limit=135
+        extra=()
+        if [[ $MODE == full ]]; then
+            limit=3600
+            extra=(+sv_logecho 1 +sv_logfile 0 +log on)
+        fi
+        date +%s.%N > /case/start
+        timeout -k 8s "$limit" stdbuf -oL -eL ./bin/linuxsteamrt64/dota2 \
             -dedicated -insecure -nogc -nowatchdog -console -fill_with_bots \
             +sv_lan 1 +sv_hibernate_when_empty 0 +dota_start_ai_game 1 \
             +dota_surrender_on_disconnect 0 +dota_auto_surrender_all_disconnected_timeout 86400 \
-            +sv_cheats 1 +host_timescale "$SCALE" +dota_force_gamemode 1 +map dota >/case/stdout.log 2>&1
+            +sv_cheats 1 +host_timescale "$SCALE" +dota_force_gamemode 1 "${extra[@]}" +map dota >/case/stdout.log 2>&1 &
+        pid=$!
+        if [[ $MODE == full ]]; then
+            while kill -0 "$pid" 2>/dev/null; do
+                sleep 2
+                ps -C dota2 -o rss=,cputimes= >>/case/resources || :
+                if grep -q "^S:Gamerules: entering state .*DOTA_GAMERULES_STATE_POST_GAME" /case/stdout.log; then
+                    sleep 2
+                    kill -TERM "$pid" 2>/dev/null || :
+                    break
+                fi
+            done
+        fi
+        wait "$pid"
         rc=$?
+        date +%s.%N >/case/end
         echo "$rc" > /case/exit-code
+        if [[ $MODE == full ]]; then exit 0; fi
         if [[ $rc != 124 ]]; then exit "$rc"; fi'
+if [[ $mode == full ]]; then
+    exec python3 -I "$here/probe/match.py" "$d"
+fi
 awk -v lineup="$lineup" -f "$here/probe/verify.awk" "$d/stdout.log" | tee "$d/summary.txt"

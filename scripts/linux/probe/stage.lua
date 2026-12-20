@@ -57,6 +57,10 @@ for _, file in ipairs({"mode_farm_generic.lua", "mode_retreat_generic.lua"}) do
         text = replace(text, "if botTarget ~= nil and botTarget:IsHero()",
                              "if botTarget ~= nil and botTarget:CanBeSeen() and botTarget:IsHero()")
         if file == "mode_farm_generic.lua" then
+            -- This snapshot references a missing predicate. Keep the current
+            -- camp when the risk of an optional switch cannot be evaluated.
+            text = replace(text, "and not J.Site.IsCampDangerous(bot, nearest)",
+                                 "and J.Site.IsCampDangerous and not J.Site.IsCampDangerous(bot, nearest)")
             text = replace(text, "and J.GetHP(botTarget) > J.GetHP(bot) - 0.15",
                                  "and botTarget:CanBeSeen() and J.GetHP(botTarget) > J.GetHP(bot) - 0.15")
         end
@@ -78,14 +82,42 @@ for _, file in ipairs({"mode_roam_generic.lua", "FunLib/override_generic/mode_la
     end)
 end
 
-if arg[1] == "regression" then
+if arg[1] == "regression" or arg[1] == "swapped" then
     patch("hero_selection.lua", function(text)
-        return replace(text, "local finalPick = PickHeroForBotSlot(i, id)", [=[
+        local draft = [=[
             local heroes = {
                 "antimage", "bane", "bristleback", "jakiro", "shadow_shaman",
                 "kez", "lycan", "legion_commander", "mirana", "disruptor"
             }
-            local finalPick = "npc_dota_hero_" .. assert(heroes[id+1])
-        ]=])
+            local finalPick = "npc_dota_hero_" .. assert(heroes[(id + OFFSET) % 10 + 1])
+        ]=]
+        local offset = arg[1] == "swapped" and "5" or "0"
+        return replace(text, "local finalPick = PickHeroForBotSlot(i, id)", replace(draft, "OFFSET", offset))
+    end)
+end
+
+if arg[3] == "aggressive" then
+    patch("FunLib/aba_push.lua", function(text)
+        -- Keep the original choice of lane, objective targeting and safety caps.
+        text = replace(text, "local nMaxDesire = 0.82", [[local rally = gameState.currentTime >= 900
+        and gameState.aliveAllyCount >= 3 and gameState.aliveAllyCount >= gameState.aliveEnemyCount
+        and (gameState.aliveAllyCount > gameState.aliveEnemyCount or gameState.hasAegis
+             or gameState.teamNetworth - gameState.enemyNetworth >= 8000 or gameState.currentTime >= 1800)
+        and jmz.GetHP(bot) >= 0.6
+    local nMaxDesire = rally and 0.93 or 0.82]])
+        text = replace(text, "if #alliesHere <= 1 and gameState.aliveEnemyCount >= 3 then",
+            "if #alliesHere <= 1 and gameState.aliveEnemyCount >= 3 and not (rally and #enemiesHere == 0) then")
+        text = replace(text, "math.min(nMaxDesire, 0.41)", "math.min(nMaxDesire, rally and 0.78 or 0.41)")
+        return replace(text, "if allowNumbers then", [[if allowNumbers then
+            if rally and isCurrentLanePushLane then
+                bot.mindRallyAt = currentTime
+                nPushDesire = nPushDesire + 0.7
+            end]])
+    end)
+end
+
+if arg[2] == "full" then
+    patch("../game/gameinit.lua", function(text)
+        return text .. "\n" .. read("/probe/result.lua")
     end)
 end

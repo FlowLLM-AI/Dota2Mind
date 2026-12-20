@@ -114,4 +114,38 @@ bash scripts/linux/probe/test-verify.sh  # 离线，不需要 Steam 或 Docker
 awk -v lineup="$(cat "$run/lineup")" -f scripts/linux/probe/verify.awk "$run/stdout.log"
 ```
 
+## 7. 自动完赛、换边和多实例测试
+
+复用前面的安装目录。宿主机另需 Python 3.6 以上，只用标准库。以下命令按需选一条，每条都会新开对局。
+
+```bash
+bash scripts/linux/smoke.sh --full --regression    # 单独跑完一局
+python3 -I scripts/linux/series.py                 # 先后打两局，第二局自动换边
+python3 -I scripts/linux/series.py --parallel      # 串行两局，再同时开两局
+python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，串行两局再同时开四局
+```
+
+都可加 `--timescale 16` 等参数。要从已启动的固定阵容首局继续，可加 `--first full-XXXXXXXX` 到 `series.py` 命令。传入的是 `runs/` 下的目录名。脚本会等待这一局退出，重新核验原始日志，再启动换边局。只选取本次实验的首局，长时间间隔会影响串行吞吐统计。
+
+第一局天辉为 A 组，夜魇为 B 组。第二局整队交换阵营，组内玩家顺序保持一致。两组都用同一版 OpenHyperAI。两局串行完成、阵容互换且构建和策略脚本一致后，调度器才会启动并发阶段。并发数取正偶数，正向和反向各占一半。每局独占脚本副本、网络、Rust 回显服务和日志。单个容器上限为 4 个 CPU 和 6 GiB，四路合计上限 16 个 CPU 和 24 GiB。
+
+### 主动推塔模式
+
+`--aggressive` 同时应用于两队，只改变运行副本中的推进倾向。未设置时按原版推进逻辑运行。对当前全英雄选择模式，15 分钟后，至少 3 名队友存活（含自己）、存活人数不落后、自身血量至少 60%，并且满足以下任意条件时，机器人更倾向于沿团队选择的路线推进。
+
+- 己方存活人数领先，或持有不朽之守护。
+- 全队装备价值估计领先至少 8,000。
+- 比赛时间已达到 30 分钟。
+
+附近没有敌人时允许落单英雄向队伍靠拢。仍保留基地防守、局部人数、技能等待和防偷塔检查。每条 `MIND_RALLY` 表示该英雄过去约 10 个游戏秒内触发过推进加权，末列为 1 表示采样当时正处于推塔模式。采样不能证明已经攻击建筑。
+
+### 如何看结果
+
+- 每局输出到 `runs/full-*/`。先看 `result.json` 的 `completed`、`winner`、`winning_roster`、`game_seconds` 和 `problems`。胜方的 `radiant`、`dire` 分别表示天辉、夜魇。单局自动选人没有 A/B 分组。
+- 启动脚本只管理自己的游戏进程。在日志出现 `POST_GAME` 后留出写日志的时间，再终止进程，故可能看到退出码 143。限时为 3600 秒，超时返回 124。判胜必须有正式开局、时钟推进、十名英雄的选人和实际运行记录、赛后状态及一致的胜负证据。超时、崩溃、证据冲突或缺失均不计胜方。
+- `probe_ok` 单列脚本和通信健康状况。游戏可能自然结束，同时存在 Lua 异常。完整局命令的退出状态表示是否成功取得有效赛果，评测策略时还需检查 `probe_ok`、`summary.txt` 和拒单原因。原始日志保留在 `stdout.log`，开局前失败则查看启动终端或该局的调度日志。
+- 每个批次输出到 `runs/series-*/`。串行完成后写入 `series.json`，并行结束后更新。核对 `serial` 和 `parallel` 的 `matches`、`all_probes_ok`、`wall_seconds`、`overlap_seconds` 和 `completed_per_hour`。吞吐按每阶段从首个引擎启动到最后一个退出的时间折算。所有并发实例的运行区间必须存在共同交集。用 `game_seconds_per_second` 比较每秒推进的总游戏时间，减少长短局对完赛数比较的影响。
+
+在本地运行 `python3 -B scripts/linux/test_series.py` 即可验证胜负采集、阵容校验和并发前置检查，无需安装 Dota 2。
+
 [设计文档](../../docs/design.md) · [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) · [Dota 2 Linux 容器参考](https://github.com/Passerby/dota2-env/blob/ef92a74357bf88fe88128cdb0186f9f5291da172/docs/DOCKER.md)

@@ -26,7 +26,10 @@ $1 == "MIND_TICK" {
         gameSeconds = $5 - startGame
         realSeconds = $9 - startReal
     }
-    if (lineup == "regression" && ($3 > 9 || $2 != ($3 < 5 ? 2 : 3) || $4 != "npc_dota_hero_" roster[$3+1])) wrong++
+    if (lineup == "regression" || lineup == "swapped") {
+        slot = ($3 + (lineup == "swapped" ? 5 : 0)) % 10 + 1
+        if ($3 > 9 || $2 != ($3 < 5 ? 2 : 3) || $4 != "npc_dota_hero_" roster[slot]) wrong++
+    }
     if ($3 in side && side[$3] != $2) wrong++
     side[$3] = $2
     requests++

@@ -114,3 +114,11 @@ done
 [游走](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_roam_generic.lua#L152-L157)、[对线](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/override_generic/mode_laning_generic.lua#L70-L75)和[通用物品回调](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L1045-L1049)都可能发出吃树指令。在运行副本中复用 [TryTango](../scripts/linux/probe/tango.lua)，出手前核对英雄存活、物品类型、可用状态、持续回血效果和树的编号。同一英雄对同一棵树，按走到施法距离所需时间再加 0.5 个游戏秒限制重发，最长 2.5 秒。这个窗口是可调整的经验值，移动被打断时可能推迟重试。补刀斧沿用原有逻辑。
 
 单位死亡、物品仍在储藏处、技能冷却等拒单仍需按动作来源核对。日志中的 `account 0` 不能确定具体英雄。下一步要在完整局中验证敌法师获得魔晶前后、Kez 切换武器前后，以及换边时的动作归属和胜负。复跑方式见[运行说明](../scripts/linux/README.md)，速度对照见[Linux 验证记录](linux-validation.md)。
+
+## 完整局暴露的野区切换错误
+
+2026-12-20 的首场完整局测试中，游戏进入中期后出现 `attempt to call field 'IsCampDangerous' (a nil value)`。此前 135 秒测试没有触发这个条件。
+
+[打钱逻辑](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/mode_farm_generic.lua#L580-L607)在已有目标营地时检查是否值得改道。如果新营地近了 200 个距离单位以上，就调用 `J.Site.IsCampDangerous(bot, nearest)`。[营地模块](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_site.lua#L439-L455)只负责选出最近的候选营地。快照 `cb814c6` 内搜索 `IsCampDangerous` 只找到这一处调用，缺少函数定义。
+
+在[运行副本](../scripts/linux/probe/stage.lua)里先检查函数是否存在。缺少风险判断时继续前往当前营地，仍允许初选营地和目标失效后的重选。可能因此多走一段路。这个处理不能替代完整的野区安全评估。诊断局单独保留，正式换边的两局使用相同的修正版本。

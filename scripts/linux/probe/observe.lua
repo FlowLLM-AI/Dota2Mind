@@ -18,6 +18,11 @@ function AbilityUsageThink()
     local team, id, name = GetTeam(), bot:GetPlayerID(), bot:GetUnitName()
     local pos = bot:GetLocation()
     local seq = count
+    if bot.mindRallyAt and t - bot.mindRallyAt <= 10 then
+        local mode = bot:GetActiveMode()
+        local pushing = mode == BOT_MODE_PUSH_TOWER_TOP or mode == BOT_MODE_PUSH_TOWER_MID or mode == BOT_MODE_PUSH_TOWER_BOT
+        record(string.format("MIND_RALLY %d %d %.2f %d", team, id, t, pushing and 1 or 0))
+    end
     record(string.format("MIND_TICK %d %d %s %.2f %.0f %.0f %d %.4f", team, id, name, t, pos.x, pos.y, seq, RealTime()))
     local ok, err = pcall(function()
         local msg = string.format('{"team":%d,"id":%d,"seq":%d}', team, id, seq)
