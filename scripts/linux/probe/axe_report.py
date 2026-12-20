@@ -37,11 +37,31 @@ FEATURES = (
 )
 
 
+def death_summary(samples):
+    """Describe the last five observed seconds, never treating a retreat order as an escape."""
+    if not samples:
+        return {"last_seq": None}
+    end = samples[-1]["time"]
+    window = [s for s in samples if end - s["time"] <= 5]
+    # Time refers to sampling, not when the engine applied an action or declared death.
+    retreat = next((s for s in window if s.get("sent") in ("back", "heal")), None)
+    return dict(
+        last_seq=window[-1]["seq"],
+        last_hp=window[-1]["hp"],
+        last_enemies=window[-1]["enemies"],
+        last_allies=window[-1]["allies"],
+        first_retreat_seq=retreat["seq"] if retreat else None,
+        first_retreat_hp=retreat["hp"] if retreat else None,
+        retreat_lead_seconds=round(end - retreat["time"], 3) if retreat else None,
+    )
+
+
 def audit(lines, run, replay, trace=None):
     inputs, receipts, casts = [], {}, {}
     score, status = None, []
     drops, sent, cancelled, cooldown = Counter(), Counter(), Counter(), Counter()
     life = seq = deaths = interrupted = 0
+    samples, death_windows = [], []
     previous, active, pending = -math.inf, False, False
     purchases, levels = [], []
     emergency, shop_waits = Counter(), Counter()
@@ -61,6 +81,8 @@ def audit(lines, run, replay, trace=None):
             life, active = generation, entering
             if not entering:
                 deaths += 1
+                death_windows.append(death_summary(samples))
+                samples.clear()
                 interrupted += int(pending)
                 pending = False
         elif event == "AXE_IN":
@@ -80,6 +102,15 @@ def audit(lines, run, replay, trace=None):
             previous, seq, pending = float(t), int(number), True
             inputs.append(" ".join(fields[1:]))
             times.append(previous)
+            samples.append(
+                dict(
+                    seq=seq,
+                    time=previous,
+                    hp=int(values[0]),
+                    enemies=int(values[1]),
+                    allies=int(values[2]),
+                )
+            )
             if 0 <= previous < 600:
                 first_ten["inputs"] += 1
                 first_ten["at_most_30"] += int(int(values[0]) <= 30)
@@ -117,6 +148,7 @@ def audit(lines, run, replay, trace=None):
             receipts[seq] = choice, outcome
             if outcome == "sent":
                 sent[choice] += 1
+                samples[-1]["sent"] = choice
                 if 0 <= previous < 600:
                     first_ten[choice] += 1
             else:
@@ -211,6 +243,7 @@ def audit(lines, run, replay, trace=None):
         pending_at_end=int(pending),
         lives=life,
         observed_deaths=deaths,
+        death_windows=death_windows,
         submitted=sent,
         cancelled=cancelled,
         cooldowns=cooldown,

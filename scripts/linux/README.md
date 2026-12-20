@@ -15,6 +15,7 @@
 | 确认 Lua 能收到 Rust 回包 | [短局](#smoke)中的 `smoke.sh --regression` | 会。只验证通信和脚本运行 |
 | 观察两个英雄按计划施法 | [双人场景](#duo) | 会。使用隔离场景 |
 | 采集胜负、换边、测并发 | [完整对局](#full) | 会。先跑一局，再选串行或并行批次 |
+| 让 Rust 与 Lua 独立操作斧王 | [单英雄 5v5](#axe) | `--axe --full` 会开局。已有日志用 `axe_report.py` 离线复查 |
 | 检查战斗预测 | [旁观模式](#shadow) | `--shadow --full` 会开局。已有日志用 `shadow_report.py` 离线重算 |
 | 核对阵容或比较场景 | [评测与复盘](#evaluation) | `roster` 和 `adaptive --pair` 只读档案。`adaptive --run` 会启动新局 |
 
@@ -574,6 +575,49 @@ python3 -I scripts/linux/series.py --aggressive --parallel 4  # 主动推塔，�
 - 每个批次输出到 `runs/series-*/`。串行完成后写入 `series.json`，并行结束后更新。核对 `serial` 和 `parallel` 的 `matches`、`all_probes_ok`、`wall_seconds`、`overlap_seconds` 和 `completed_per_hour`。吞吐按每阶段从首个引擎启动到最后一个退出的时间折算。所有并发实例的运行区间必须存在共同交集。用 `game_seconds_per_second` 比较每秒推进的总游戏时间，减少长短局对完赛数比较的影响。
 
 在本地运行 `python3 -B scripts/linux/test_series.py` 即可验证胜负采集、阵容校验和并发前置检查，无需安装 Dota 2。要复测已生成的主动推进副本，设置 `run` 为对应的运行目录，执行 `lua5.2 scripts/linux/probe/test-stage.lua "$run/vscripts/bots"`。此测试直接加载本次生成的函数片段，请使用自己运行生成的副本。
+
+<a id="axe"></a>
+
+### 单英雄斧王实战
+
+按前文设置 `DOTA2_HOME`，准备好游戏、OpenHyperAI、Rust 编译器和 Python 3.10+。以下命令会启动一场本地 5v5。天辉 2 号交给 Dota2Mind，其余九人使用固定的 OpenHyperAI 副本。同一局不能再选 `--aggressive`、`--shadow`、`--regression` 或其他阵容。
+
+```bash
+bash scripts/linux/smoke.sh --axe --full --timescale 32
+```
+
+先保存启动时的 `run=...`。本局目录下的 `shop.json` 记录开局配方，`stdout.log` 中的 `AXE_STATUS` 记录约每 15 游戏秒一次的等级、生命、金钱、剩余技能点及六格装备。`result.json` 由胜负采集器生成，`axe.json` 在赛后由 Rust 重算，口径见[实战记录](../../docs/experiments/axe.md)。两份报告分开，复盘失败仍保留赛果。检查 `warnings`、`dropped`、`cancelled` 和 `spells_unconfirmed`。
+
+**复查已有对局。** 在仓库根目录设置 `run` 为自己的运行目录，下面只编译当前源码并读取旧日志。第二次调用查询序号 1，换成日志中其他 `AXE_IN` 的序号即可。输出中的 `received` 为空时，`replay` 仅代表离线推算。`--save` 会写入 `axe.json`，不可和 `--seq` 同用。出现警告时报告命令以非零状态退出。
+
+```bash
+(
+  set -e
+  : "${run:?请先设置运行目录}"
+  compiler=${RUSTC:-rustc}
+  if [[ -z ${RUSTC:-} && -x "$DOTA2_HOME/runtime/rust/bin/rustc" ]]; then compiler="$DOTA2_HOME/runtime/rust/bin/rustc"; fi
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/axe"; rmdir "$tmp"' EXIT
+  "$compiler" --edition=2021 -O crates/axe/src/main.rs -o "$tmp/axe"
+  python3 -IB scripts/linux/probe/axe_report.py "$tmp/axe" "$run"
+  python3 -IB scripts/linux/probe/axe_report.py "$tmp/axe" "$run" --seq 1
+)
+```
+
+**无需安装游戏的回归测试。** 在仓库根目录使用 Python、Lua 5.1 或 5.2 和 Rust 1.65+。
+
+```bash
+python3 -B scripts/metadata/test_axe_shop.py
+python3 -B -m unittest discover -s scripts/linux -p 'test_axe.py'
+lua scripts/linux/probe/test-axe.lua
+(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/test-axe"; rmdir "$tmp"' EXIT
+  "${RUSTC:-rustc}" --edition=2021 --test crates/axe/src/main.rs -o "$tmp/test-axe"
+  "$tmp/test-axe"
+)
+```
 
 <a id="shadow"></a>
 

@@ -17,7 +17,7 @@
 | [移动目标](#motion) | V1、V2 实际走位对照，核对净收益和撤退代价 | 预测短暂停步、脱离时的残余伤害 |
 | [动态复查](#adaptive) | V2、V3 配对比较三种走位，计入撤退后的伤害 | 预估主动撤退时的追击成本 |
 | [离线推演](#cpu) | 固定样本下的多线程计时和逐批分数核对 | 接入真实技能数据与在线计算预算 |
-| [完整对战](04-simulation.md) | OpenHyperAI 控制 5v5，Rust 在换边局回显，在[旁观局](experiments/shadow.md)另开进程预测 | 让 Dota2Mind 独立打完一局 |
+| [完整对战](04-simulation.md) | Rust 在换边局回显，在[旁观局](experiments/shadow.md)预测，在[单英雄局](experiments/axe.md)给斧王下达意图 | 多英雄实战协同，按协议回传执行结果 |
 
 <a id="runtime"></a>
 

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from probe import match
-from probe.axe_report import audit, report
+from probe.axe_report import audit, death_summary, report
 from test_series import fixture as roster
 
 
@@ -123,6 +123,22 @@ class AxeTest(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 audit(rows, "test", lambda _: bad)
+
+    def test_death_window_is_bounded_and_local_to_one_life(self):
+        rows = [
+            dict(time=t, seq=i, hp=hp, sent=action, enemies=2, allies=0)
+            for i, (t, hp, action) in enumerate(
+                [(1, 59, "back"), (7, 38, "fight"), (8, 21, "heal"), (10, 2, "heal")], 1
+            )
+        ]
+        summary = death_summary(rows)
+        self.assertEqual(summary["first_retreat_seq"], 3)
+        self.assertEqual(summary["first_retreat_hp"], 21)
+        self.assertEqual(summary["retreat_lead_seconds"], 2)
+        self.assertIsNone(death_summary([])["last_seq"])
+        self.assertIsNone(
+            audit(fixture(), "test", replay)["death_windows"][0]["first_retreat_seq"]
+        )
 
     def test_trace_separates_replay_from_reply(self):
         first = audit(fixture(), "test", replay, 1)["trace"]

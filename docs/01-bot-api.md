@@ -4,7 +4,7 @@
 
 斧王能看见敌人，就该跳过去吼吗？**看得见、值得打、现在能出手**是三个不同的问题。首版计划让 Lua 保留可见信息，Rust 判断是否值得打，Lua 在出手前再核对一次。
 
-**当前进度。** 完整对战由 OpenHyperAI 决策。[阵容换边](experiments/full-matches.md)只做通信回显，[完整局旁观](experiments/shadow.md)还会预测技能与承伤，均不接管动作。01 用独立测试局验证了[斧王跳吼](#blink)和 [Rust 下发意图、Lua 执行与断连撤退](#decision)。通用 `observe`、`step`、执行回执回传和团队决策仍是设计。
+**当前进度。** [斧王完整局](experiments/axe.md)通过 `bot_axe.lua` 单独接管天辉 2 号，其他九人仍由 OpenHyperAI 决策。[阵容换边](experiments/full-matches.md)只做通信回显，[完整局旁观](experiments/shadow.md)还会预测技能与承伤，均不接管动作。01 用独立测试局验证了[斧王跳吼](#blink)和 [Rust 下发意图、Lua 执行与断连撤退](#decision)。通用 `observe`、`step`、执行回执回传和团队决策仍是设计。
 
 | 想查什么 | 去哪里看 | 读到的内容 |
 | --- | --- | --- |
