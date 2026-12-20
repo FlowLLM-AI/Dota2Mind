@@ -95,6 +95,19 @@ class AxeTest(unittest.TestCase):
         self.assertEqual(data["cooldowns"], {"call": 1})
         self.assertEqual(data["dropped"], {"expired": 1})
 
+    def test_training_requires_matching_order(self):
+        rows = fixture()
+        event = "AXE_TRAINED 1 axe_berserkers_call 1 1 0"
+        rows.insert(4, event)
+        self.assertEqual(audit(rows, "test", replay)["trained"][0]["points_after"], 0)
+        for bad in (
+            rows[:3] + rows[4:],
+            rows[:4] + [event] + rows[4:],
+            rows[:4] + [event.replace("call", "other")] + rows[5:],
+        ):
+            with self.assertRaisesRegex(ValueError, "level confirmation"):
+                audit(bad, "test", replay)
+
     def test_stale_malformed_and_duplicate(self):
         rows = fixture()
         for bad in [

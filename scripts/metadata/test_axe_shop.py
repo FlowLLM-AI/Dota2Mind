@@ -1,6 +1,6 @@
 import unittest
 
-from axe_shop import plan
+from axe_shop import COMPONENTS, LATE, plan
 
 BUILD = [
     ("phase_boots", ["boots", "chainmail", "blades_of_attack"]),
@@ -40,6 +40,37 @@ class ShopTests(unittest.TestCase):
                 "item_recipe_blade_mail",
             ],
         )
+
+    def test_nested_growth_plan(self):
+        items = {}
+        for goal, parts in [*COMPONENTS.items(), *LATE]:
+            for name in parts:
+                items["item_" + name] = [("ItemCost", "100")]
+            items["item_recipe_" + goal] = [
+                ("ItemCost", "0" if goal == "sange_and_yasha" else "500"),
+                ("ItemResult", "item_" + goal),
+                ("ItemRequirements", [("01", ";".join("item_" + p for p in parts))]),
+            ]
+        self.assertEqual(
+            plan(list(items.items()), LATE),
+            [
+                "item_ogre_axe",
+                "item_belt_of_strength",
+                "item_recipe_sange",
+                "item_blade_of_alacrity",
+                "item_boots_of_elves",
+                "item_recipe_yasha",
+                "item_mithril_hammer",
+                "item_belt_of_strength",
+                "item_recipe_basher",
+            ],
+        )
+        items["item_recipe_sange_and_yasha"][0] = ("ItemCost", "10")
+        with self.assertRaisesRegex(ValueError, "recipe cost"):
+            plan(list(items.items()), LATE)
+        del items["item_recipe_sange"]
+        with self.assertRaises(ValueError):
+            plan(list(items.items()), LATE)
 
     def test_old_blade_mail_cannot_start(self):
         bad = [("blade_mail", ["broadsword", "chainmail"])]

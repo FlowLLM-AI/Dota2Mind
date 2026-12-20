@@ -40,7 +40,8 @@ GetAncient=no
 GetItemCost=function() return 100 end
 GetScriptDirectory=function() return "mock" end
 package.loaded["mock/axe_run"]="test"
-package.loaded["mock/axe_wave"]={enabled=false}
+package.loaded["mock/axe_options"]={}
+package.loaded["mock/axe_growth"]=dofile("bots/axe/axe_growth.lua")
 package.loaded["mock/axe_items"]={}
 package.loaded["mock/axe_sense"]=dofile("bots/axe/axe_sense.lua")
 package.loaded["mock/axe_heartbeat"]={tick=no,log=function(line) history[#history+1]=line end}
@@ -48,6 +49,7 @@ package.loaded["mock/axe_heartbeat"]={tick=no,log=function(line) history[#histor
 function CreateHTTPRequest()
     local p={}
     function p:SetHTTPRequestRawPostBody(_,body)
+        self.payload=body
         self.key=assert(body:match('^"(test %d+ %d+) '))
         self.tower=assert(body:match('^"test %d+ %d+ %d+ %d+ %d+ %d+ (%d) '))
     end
@@ -68,7 +70,10 @@ local function logged(pattern)
     return false
 end
 
+hp=101
 local first=step(0)
+assert(first.payload:find(" 2 100 100 ",1,true))
+hp=100
 alive=false
 step(0.1)
 alive=true
@@ -239,3 +244,52 @@ assert(sense.wave(bot,base,creep)==nil)
 IsLocationPassable=no
 assert(sense.wave(bot,base,nil)==nil)
 print("Wave range and selection checks passed.")
+
+local growth=package.loaded["mock/axe_growth"]
+local learned={}
+bot.GetAbilityByName=function(_,name)
+    return {GetLevel=function() return learned[name] or 0 end}
+end
+local level=9
+bot.GetAbilityPoints=function() return 1 end
+bot.GetLevel=function() return level end
+local function choice()
+    return growth.choices(bot,{"ult","passive"})[2]
+end
+assert(choice()=="passive")
+level=10
+assert(choice()=="special_bonus_unique_axe_8")
+learned[choice()]=1
+level=13
+assert(choice()==nil)
+level=14
+bot.GetAbilityPoints=function() return 2 end
+assert(choice()==nil)
+level=15
+assert(choice()=="special_bonus_unique_axe_7")
+learned["special_bonus_unique_axe"]=1
+assert(choice()=="passive")
+level=27
+assert(choice()=="special_bonus_unique_axe_culling_blade_speed_duration")
+local slots={[0]="item_quelling_blade",[1]="item_bracer",[2]="item_blink",[3]="item_blade_mail",
+    [4]="item_phase_boots",[5]="item_sange_and_yasha",[8]="item_basher"}
+bot.GetItemInSlot=function(_,i)
+    if slots[i] then return {GetName=function() return slots[i] end} end
+end
+local swaps=0
+bot.ActionImmediate_SwapItems=function(_,i,j)
+    assert(i==8 and j==0)
+    slots[i],slots[j]=slots[j],slots[i]
+    swaps=swaps+1
+end
+bot.WasRecentlyDamagedByAnyHero=yes
+growth.equip(bot)
+bot.WasRecentlyDamagedByAnyHero=no
+bot.GetNearbyHeroes=function() return {enemy} end
+growth.equip(bot)
+assert(swaps==0)
+bot.GetNearbyHeroes=empty
+growth.equip(bot)
+growth.equip(bot)
+assert(swaps==1 and slots[0]=="item_basher" and slots[8]=="item_quelling_blade")
+print("Talent tiers and safe backpack promotion checks passed.")

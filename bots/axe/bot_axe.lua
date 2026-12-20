@@ -7,25 +7,41 @@ local life, seq, alive, recovering = 0, 0, false, false
 local nextThink, nextShop, nextDelivery, nextRequest, busy = -1000,-1000,-1000,-1000,-1000
 local pending, casting
 local clearAfter = -1000
-local waveMode = require(GetScriptDirectory() .. "/axe_wave").enabled
+local options = require(GetScriptDirectory() .. "/axe_options")
+local waveMode = options.wave
+local growth = require(GetScriptDirectory() .. "/axe_growth")
 local safeAfter = -1000
 local skills = {"axe_culling_blade", "axe_counter_helix", "axe_berserkers_call", "axe_battle_hunger"}
 local items = require(GetScriptDirectory() .. "/axe_items")
 local buy, statusAt = 1, -1000
+local training
 
 local function grow(b,t)
     if t < nextShop then return end
     nextShop = t + 0.6
+    if training then
+        local a = b:GetAbilityByName(training.name)
+        if a and a:GetLevel()>training.level then
+            bridge.log(string.format("AXE_TRAINED %d %s %d %d %d",life,training.name,
+                a:GetLevel(),training.points,b:GetAbilityPoints()))
+        end
+        training = nil
+    end
     if b:GetAbilityPoints() > 0 then
-        for _,name in ipairs(skills) do
+        local choices = options.growth and growth.choices(b,skills) or skills
+        for _,name in ipairs(choices) do
             local a = b:GetAbilityByName(name)
             if a and a:CanAbilityBeUpgraded() and b:GetLevel() >= a:GetHeroLevelRequiredToUpgrade() then
+                if options.growth then
+                    training = {name=name,level=a:GetLevel(),points=b:GetAbilityPoints()}
+                end
                 b:ActionImmediate_LevelAbility(name)
                 bridge.log("AXE_LEVEL "..life.." "..name.." "..a:GetLevel())
                 break
             end
         end
     end
+    if options.growth and not casting and t>=busy then growth.equip(b) end
     local item = items[buy]
     if item and GetItemCost(item) > 0 and b:GetGold() >= GetItemCost(item) then
         local status = b:ActionImmediate_PurchaseItem(item)
@@ -81,8 +97,10 @@ local function towerRisk(b,towers,t)
 end
 
 local function observe(b,t)
-    local health=b:GetHealth()
-    local hp=math.min(100,math.floor(100*health/b:GetMaxHealth()))
+    local health,maxHealth=b:GetHealth(),b:GetMaxHealth()
+    if maxHealth<=0 or health<=0 then return end
+    if health==maxHealth+1 then health=maxHealth end
+    local hp=math.min(100,math.floor(100*health/maxHealth))
     local heroes=b:GetNearbyHeroes(1150,true,BOT_MODE_NONE)
     local allies=b:GetNearbyHeroes(1150,false,BOT_MODE_NONE)
     local creeps=b:GetNearbyLaneCreeps(850,true)
@@ -143,7 +161,7 @@ local function observe(b,t)
     else target.fight=nil end
     local data={hp,n,support,bit(recovering),bit(danger),bit(target.blade),bit(target.call),
         bit(target.hunger),bit(target.last),bit(target.fight),bit(target.farm),bit(target.push),
-        2,health,b:GetMaxHealth(),math.floor(b:GetArmor()*10),math.floor(d),math.floor(raw),
+        2,health,maxHealth,math.floor(b:GetArmor()*10),math.floor(d),math.floor(raw),
         math.floor(focus),loss,bit(deep),impact,damage,bit(grave),bit(target.mail),bit(target.blink)}
     local wave
     if waveMode then
@@ -306,6 +324,7 @@ function Think()
             b:GetHealth(),b:GetGold(),b:GetAbilityPoints(),#gear>0 and table.concat(gear,",") or "-"))
     end
     grow(b,t)
+    if options.growth and options.drill then return end
     if casting and progress(b,t) then return end
     if t<busy then return end
     if pending then

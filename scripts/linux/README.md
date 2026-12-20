@@ -631,6 +631,14 @@ bash scripts/linux/smoke.sh --axe --full --timescale 32
 bash scripts/linux/smoke.sh --axe-drill --timescale 8
 ```
 
+**验证斧王的天赋和后期装备。** 默认不启用。先用隔离场景，服务器补金币并逐级提升等级，斧王留在泉水，自行加点、购买、合成和换格。报告检查购买顺序、四个天赋首次生效的等级、剩余技能点、吼的半径与六个主装备格。测试不计入胜负。
+
+```bash
+bash scripts/linux/smoke.sh --axe-drill --growth --timescale 16
+```
+
+在完整局中运行 `bash scripts/linux/smoke.sh --axe --full --growth --timescale 32`，金币、经验、信使和背包都按正常对局处理。`shop.json` 记录 `growth` 和按当前版本计算的 `late_cost`。检查 `axe.json` 的 `level_orders` 与 `trained`，前者记录加点请求，后者仅收录后续观察到等级提高的技能及当时剩余点数。`first_equipped` 是首次在主装备格采样到的时间。购买成功到实际佩戴之间可能还要等信使送货或安全换格。
+
 **无需安装游戏的回归测试。** 在仓库根目录使用 Python、Lua 5.1 或 5.2 和 Rust 1.65+。
 
 ```bash

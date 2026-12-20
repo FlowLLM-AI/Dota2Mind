@@ -157,7 +157,8 @@ def audit(lines, run, replay, trace=None, service=None):
     life = seq = deaths = interrupted = 0
     samples, death_windows = [], []
     previous, active, pending = -math.inf, False, False
-    purchases, levels = [], []
+    purchases, levels, trained = [], [], []
+    pending_level = None
     emergency, shop_waits = Counter(), Counter()
     first_ten = Counter()
     times, discarded, equipment = [], {}, {}
@@ -334,7 +335,31 @@ def audit(lines, run, replay, trace=None, service=None):
                 equipment.setdefault(item, float(t))
         elif event in ("AXE_LEVEL", "AXE_BUY"):
             require(active and int(fields[0]) == life, "misplaced progression")
-            (purchases if event == "AXE_BUY" else levels).append(fields[1])
+            if event == "AXE_BUY":
+                purchases.append(fields[1])
+            else:
+                levels.append(fields[1])
+                pending_level = fields[1]
+        elif event == "AXE_TRAINED":
+            generation, name, level, before, after = fields
+            require(
+                active
+                and int(generation) == life
+                and pending_level == name
+                and int(level) > 0
+                and int(before) > 0
+                and int(after) >= 0,
+                "invalid level confirmation",
+            )
+            pending_level = None
+            trained.append(
+                dict(
+                    name=name,
+                    level=int(level),
+                    points_before=int(before),
+                    points_after=int(after),
+                )
+            )
         elif event == "AXE_SCORE":
             require(
                 score is None and len(fields) == 4 and all(s.isdigit() for s in fields),
@@ -420,6 +445,7 @@ def audit(lines, run, replay, trace=None, service=None):
         last_status=status[-1],
         purchases=purchases,
         level_orders=levels,
+        trained=trained,
     )
 
 

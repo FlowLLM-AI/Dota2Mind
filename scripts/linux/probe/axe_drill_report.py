@@ -1,12 +1,11 @@
 """Require actual engine evidence in addition to orders in the isolated Axe drill."""
 
+import argparse
+import json
 from pathlib import Path
-import sys
 
 
-def check(lines):
-    stamps, steps = {}, []
-    blink = None
+def events(lines):
     for line in lines:
         if any(
             bad in line
@@ -22,8 +21,14 @@ def check(lines):
         ):
             raise ValueError(line)
         fields = line.split()
-        if not fields:
-            continue
+        if fields:
+            yield fields
+
+
+def check(lines):
+    stamps, steps = {}, []
+    blink = None
+    for fields in events(lines):
         if fields[0] == "MIND_DRILL":
             event = fields[1]
             if event in stamps:
@@ -57,6 +62,81 @@ def check(lines):
     return stamps
 
 
+TALENTS = (
+    "special_bonus_unique_axe_8",
+    "special_bonus_unique_axe_7",
+    "special_bonus_strength_15",
+    "special_bonus_unique_axe_2",
+)
+GEAR = {
+    "item_bracer",
+    "item_phase_boots",
+    "item_blade_mail",
+    "item_blink",
+    "item_sange_and_yasha",
+    "item_basher",
+}
+
+
+def check_growth(lines, shop):
+    purchases, learned, markers = [], [], []
+    tiers = {}
+    state = None
+    for fields in events(lines):
+        if fields[0] == "AXE_BUY":
+            purchases.append(fields[2])
+        elif fields[0] == "AXE_LEVEL" and fields[2] in TALENTS:
+            learned.append(fields[2])
+        elif fields[:2] == ["MIND_GROW", "setup"]:
+            markers.append("setup")
+        elif fields[:2] == ["MIND_GROW", "state"]:
+            if markers != ["setup"]:
+                raise ValueError("state outside drill")
+            state = fields[2:]
+            _, level, _, _, _, talents, _ = state
+            if talents != "-":
+                for name in talents.split(","):
+                    tiers.setdefault(name, int(level))
+        elif fields[0] == "MIND_AXE_DRILL_END":
+            markers.append(fields[1])
+    if markers != ["setup", "ok"] or not state:
+        raise ValueError(f"incomplete growth drill: {markers} {state}")
+    if not shop["growth"] or shop["orders"] != purchases or not purchases:
+        raise ValueError("purchases deviate from plan")
+    seconds, level, gold, points, radius, talents, gear = state
+    if (int(level), int(points), int(radius)) != (25, 0, 385):
+        raise ValueError(f"unexpected hero state: {state}")
+    if (
+        tiers != dict(zip(TALENTS, (10, 15, 20, 25)))
+        or tuple(learned) != TALENTS
+        or set(talents.split(",")) != set(TALENTS)
+    ):
+        raise ValueError(f"talent mismatch: {learned} vs {talents}")
+    if set(gear.split(",")) != GEAR:
+        raise ValueError(f"unexpected active slots: {gear}")
+    return dict(
+        seconds=float(seconds),
+        talent_levels=tiers,
+        level=int(level),
+        points=int(points),
+        gold=int(gold),
+        radius=int(radius),
+        talents=talents.split(","),
+        equipped=gear.split(","),
+        purchases=len(purchases),
+        late_cost=shop["late_cost"],
+        build=shop["build"],
+    )
+
+
 if __name__ == "__main__":
-    with Path(sys.argv[1]).open(errors="replace") as stream:
-        print("Axe drill passed", check(stream))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--growth", action="store_true")
+    args = parser.parse_args()
+    with args.log.open(errors="replace") as stream:
+        if args.growth:
+            shop = json.loads((args.log.parent / "shop.json").read_text())
+            print(json.dumps(check_growth(stream, shop), indent=2))
+        else:
+            print("Axe drill passed", check(stream))

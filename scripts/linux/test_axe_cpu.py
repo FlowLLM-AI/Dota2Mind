@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from probe.axe_drill_report import check
+from probe.axe_drill_report import GEAR, TALENTS, check, check_growth
 from probe.axe_report import audit, check_cpu, thread_config
 
 
@@ -108,6 +108,42 @@ class CpuAuditTests(unittest.TestCase):
         data = audit(rows, "test", lambda _: ["test 1 1 blink", "test 1 2 wave"])
         self.assertEqual(data["recovery_starts"], 1)
         self.assertEqual(data["recovery_game_seconds"], 1.5)
+
+    def test_growth_requires_orders_and_server_state(self):
+        shop = dict(growth=True, orders=["item_blink"], build=1, late_cost=6875)
+        state = f"MIND_GROW state 16 25 9500 0 385 {','.join(TALENTS)} {','.join(GEAR)}"
+        rows = [
+            "MIND_GROW setup",
+            "AXE_BUY 1 item_blink",
+            *(f"AXE_LEVEL 1 {name} 0" for name in TALENTS),
+            *(
+                f"MIND_GROW state {i} {5 + 5 * i} 12000 0 315 {','.join(TALENTS[:i])} -"
+                for i in range(1, 4)
+            ),
+            state,
+            "MIND_AXE_DRILL_END ok",
+        ]
+        self.assertEqual(check_growth(rows, shop)["radius"], 385)
+        for bad in (
+            rows[1:],
+            rows[:-1],
+            rows[:1] + rows[2:],
+            rows[:2] + rows[3:],
+            rows[:2] + rows[1:],
+            rows[:-2] + rows[-1:],
+            rows[:-3] + rows[-2:],
+            rows + ["Script Runtime Error"],
+        ):
+            with self.assertRaises(ValueError):
+                check_growth(bad, shop)
+        for old, new in [
+            ("385", "315"),
+            ("item_basher", "item_quelling_blade"),
+            ("special_bonus_strength_15", "other"),
+            (" 0 ", " 1 "),
+        ]:
+            with self.assertRaises(ValueError):
+                check_growth(rows[:-2] + [state.replace(old, new), rows[-1]], shop)
 
     def test_drill_requires_server_witness(self):
         rows = [

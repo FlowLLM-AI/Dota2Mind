@@ -21,6 +21,11 @@ pub fn choose(pool: &mut Pool, run: &str, row: &str) -> Option<Decision> {
         },
         _ => return None,
     };
+    // full-T0pnEB21 #6782 reported 2521/2520 at 100%. Accept only that
+    // one-point discrepancy, including when replaying an archived observation.
+    if v[0] == 100 && v[14] > 0 && v[13].checked_sub(v[14]) == Some(1) {
+        v[13] = v[14];
+    }
     if iter.next().is_some() || seq == 0 || life == 0
         || v.iter().enumerate().any(|(i,x)| !(if i == 15 {-5000} else {0}..=1_000_000).contains(x))
         || v[0] > 100 || v[1] > 255 || v[2] > 255 || v[13] == 0 || v[13] > v[14]
@@ -87,6 +92,17 @@ mod tests {
         let mut pool = Pool::new(1);
         let d = choose(&mut pool, "test", &format!("test 1 10 {row}")).unwrap();
         d.reply.split_whitespace().last().unwrap().into()
+    }
+
+    #[test]
+    fn tolerate_one_extra_hit_point_at_full_health_only() {
+        let row = "100 0 1 0 0 0 0 0 0 0 0 0 2 2521 2520 129 1200 0 0 95 0 0 0 0 0 0";
+        assert_eq!(pick(row), "lane");
+        let mut pool = Pool::new(1);
+        for bad in [row.replace("2521", "2522"), row.replace("100 ", "99 "),
+                    row.replace("2521 2520", "1 0"), row.replace("2521 2520", "0 0")] {
+            assert!(choose(&mut pool, "test", &format!("test 10 6782 {bad}")).is_none());
+        }
     }
 
     #[test]

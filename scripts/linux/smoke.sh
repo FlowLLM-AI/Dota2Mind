@@ -4,12 +4,13 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
-    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--threads auto|1..8]|--axe-drill|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
+    echo "Usage: bash smoke.sh [--regression|--swapped|--shadow|--axe [--wave] [--growth] [--threads auto|1..8]|--axe-drill [--growth]|--api|--native|--actions|--dynamic|--damage [--grave]|--combo sap-first|blade-first|expire|--blink|--duo|--tactics|--compare now|later|retreat|--motion v1|v2 [--exit-after-call]|--adaptive v2|v3|--decision|--team HZ] [--timescale INTEGER] [--full] [--aggressive]" >&2
     exit 2
 }
 lineup=normal
 threads=
 wave=false
+growth=false
 grave=false
 mode=smoke
 profile=standard
@@ -21,6 +22,7 @@ experiment=standard
 while (( $# )); do
     case "$1" in
         --wave) wave=true ;;
+        --growth) growth=true ;;
         --axe-drill)
             [[ $lineup == normal ]] || usage
             lineup=axe_drill ;;
@@ -73,7 +75,7 @@ while (( $# )); do
     shift
 done
 if [[ $wave == true && $lineup != axe ]]; then usage; fi
-if [[ -n $threads && $lineup != axe && $lineup != axe_drill ]]; then usage; fi
+if [[ ( -n $threads || $growth == true ) && $lineup != axe && $lineup != axe_drill ]]; then usage; fi
 if [[ $grave == true && $lineup != damage ]]; then usage; fi
 if [[ $release == true && $motion != true ]]; then usage; fi
 if [[ $lineup == api && $mode == full ]]; then usage; fi
@@ -123,7 +125,9 @@ if [[ $isolated == yes ]]; then
         echo 'return {tick=function() end,log=print}' > "$d/vscripts/bots/axe_heartbeat.lua"
         echo 'return {}' > "$d/vscripts/bots/axe_items.lua"
         printf '\n' >> "$d/vscripts/game/gameinit.lua"
-        cat "$here/probe/axe_drill.lua" >> "$d/vscripts/game/gameinit.lua"
+        fixture=axe_drill
+        if [[ $growth == true ]]; then fixture=axe_growth; fi
+        cat "$here/probe/$fixture.lua" >> "$d/vscripts/game/gameinit.lua"
     elif [[ $lineup == team ]]; then
         echo "$hz" > "$d/hz"
         printf 'return {run="%s", hz=%s, seconds=300}\n' "${d##*/}" "$hz" > "$d/vscripts/bots/team_config.lua"
@@ -209,10 +213,14 @@ if [[ $lineup == axe || $lineup == axe_drill ]]; then
     fi
     echo "${threads:-auto}" > "$d/threads-requested"
     echo "$cpu_limit" > "$d/cpu-limit"
-    echo "return {enabled=$wave}" > "$d/vscripts/bots/axe_wave.lua"
-fi
-if [[ $lineup == axe ]]; then
-    python3 -B "$here/../metadata/axe_shop.py" game "$d"
+    drill=false
+    if [[ $lineup == axe_drill ]]; then drill=true; fi
+    echo "return {wave=$wave, growth=$growth, drill=$drill}" > "$d/vscripts/bots/axe_options.lua"
+    if [[ $growth == true ]]; then
+        python3 -B "$here/../metadata/axe_shop.py" game "$d" --growth
+    elif [[ $lineup == axe ]]; then
+        python3 -B "$here/../metadata/axe_shop.py" game "$d"
+    fi
 fi
 echo "Requested timescale: ${scale}x"
 cp login/linux64/steamclient.so "$d/home/.steam/sdk64/"
@@ -270,7 +278,7 @@ fi
         if [[ $ISOLATED == yes ]]; then
             for f in /case/vscripts/bots/*.lua; do luac5.2 -p "$f" || exit 1; done
             if [[ $LINEUP == blink || $LINEUP == decision ]]; then luac5.2 -p /probe/blink_setup.lua || exit 1; fi
-            if [[ $LINEUP == duo || $LINEUP == tactics || $OBSERVE == yes ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
+            if [[ $LINEUP == axe_drill || $LINEUP == duo || $LINEUP == tactics || $OBSERVE == yes ]]; then luac5.2 -p /case/vscripts/game/gameinit.lua || exit 1; fi
             if [[ $LINEUP == axe_drill ]]; then
                 /case/axe "$MATCH_ID" --live "$(cat /case/threads)" >/case/axe.log 2>&1 &
             elif [[ $OBSERVE == yes ]]; then
@@ -352,7 +360,9 @@ if [[ $mode == full ]]; then
     exit 0
 fi
 if [[ $isolated == yes ]]; then
-    if [[ $observe == yes ]]; then
+    if [[ $growth == true ]]; then
+        python3 -IB "$here/probe/axe_drill_report.py" --growth "$d/stdout.log" | tee "$d/summary.txt"
+    elif [[ $observe == yes ]]; then
         python3 -IB "$here/probe/${lineup}_report.py" "$d/$lineup" "$d" | tee "$d/summary.txt"
     elif [[ $experiment == adaptive ]]; then
         python3 -IB "$here/probe/motion.py" --adaptive check "$d/tactics" "$d" | tee "$d/summary.txt"
