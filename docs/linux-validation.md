@@ -1,6 +1,6 @@
 # Linux 环境验证记录
 
-[安装与重试](../scripts/linux/README.md) · [OpenHyperAI 兼容性排查与对照实验](openhyperai-compatibility.md) · [设计文档](design.md)
+[04 · 对战环境与仿真](04-simulation.md) · [安装与重试](../scripts/linux/README.md) · [OpenHyperAI 兼容性排查与对照实验](openhyperai-compatibility.md) · [设计文档](design.md)
 
 ## 2026-12-20 · 第一次 Linux 验证（UTC+8）
 
