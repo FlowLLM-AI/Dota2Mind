@@ -46,6 +46,25 @@ ctx.hNearbyEnemyHeroList={enemy}
 check(use(item),0)
 ctx.hNearbyEnemyHeroList={}
 check(use(item),1)
+-- Verify the live position is passed to the distance query on every call.
+local pollen = source("ability_item_usage_generic.lua", 'X.ConsiderItemDesire["item_jidi_pollen_bag"] =',
+                      'X.ConsiderItemDesire["item_metamorphic_mandible"] =')
+local position = {x=100, y=0}
+bot.GetLocation = function() return position end
+ctx.J.GetEnemiesNearLoc = function(loc, radius)
+    check(loc, position)
+    check(radius, 2)
+    return {enemy, enemy}
+end
+ctx.J.IsInTeamFight, ctx.J.CanBeAttacked, ctx.J.CanCastOnNonMagicImmune = yes, yes, yes
+assert(load(pollen, "@pollen", "t", ctx))()
+for i=1,2 do
+    position = {x=i*200, y=1}
+    local desire, target, kind = ctx.X.ConsiderItemDesire.item_jidi_pollen_bag(item)
+    check(desire, 1)
+    check(target, nil)
+    check(kind, "none")
+end
 -- Keep a chosen camp if the optional risk predicate is missing.
 local camp=source("mode_farm_generic.lua","if newDist + 200 < oldDist","else\n\t\t\tpreferedCamp = J.Site.GetClosestNeutralSpwan")
 local cond=camp:match("if (.-) then")

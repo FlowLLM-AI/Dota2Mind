@@ -4,6 +4,7 @@ BEGIN {
 }
 /DOTA_GAMERULES_STATE_GAME_IN_PROGRESS/ { active = 1 }
 /Script Runtime Error|Script Compile Error|MIND_ERROR|FATAL ERROR|[Ee]rror loading script/ { errors++ }
+/GetUnitToLocationDistance parameter 2: expected vectorws but got void/ { missingLocation++ }
 /currently running bot or its minions/ { ownership++ }
 /called on an entity.*cannot be seen/ { visibility++ }
 /^MIND_FALLBACK / { fallback++ }
@@ -51,8 +52,9 @@ END {
     printf "Script/probe/fatal errors %d, cross-unit warnings %d, visibility warnings %d.\n",errors,ownership,visibility
     printf "Rejected orders (diagnostic only): %d.\n", rejected
     if (fallback) printf "Upstream fallback calls without traceback: %d.\n", fallback
+    if (missingLocation) printf "Missing location arguments: %d.\n", missingLocation
     for (reason in reasons) printf "  %d x %s\n", reasons[reason], reason
     if (realSeconds > 0)
         printf "Observed speed: %.2fx (%.2f game seconds / %.2f real seconds).\n", gameSeconds/realSeconds, gameSeconds, realSeconds
-    exit !(active && team[2]==5 && team[3]==5 && requests==replies && !wrong && !errors && !bad && !ownership && !visibility)
+    exit !(active && team[2]==5 && team[3]==5 && requests==replies && !wrong && !errors && !bad && !ownership && !visibility && !missingLocation)
 }

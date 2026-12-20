@@ -36,6 +36,14 @@ patch("ability_item_usage_generic.lua", function(text)
         "local sAbilityName = hAbility:GetName%(%)%s+if hAbility ~= nil then",
         "if hAbility ~= nil then\n\t\t\t\t\t\t\tlocal sAbilityName = hAbility:GetName()")
     assert(count == 2, "Expected both Kez branches")
+    -- Jidi Pollen Bag needs the current holder's position. botLocation is
+    -- a local in a different callback, not a global shared by item handlers.
+    local pollen = assert(changed:match('(X%.ConsiderItemDesire%["item_jidi_pollen_bag"%] = function.-\nend)'))
+    local fixed = replace(pollen, "J.GetEnemiesNearLoc(botLocation, nRadius)",
+        "J.GetEnemiesNearLoc(bot:GetLocation(), nRadius)\n    bot.mindPollenChecked = true")
+    -- X.SetUseItem expects the string 'none' for untargeted items.
+    fixed = replace(fixed, "nil, ITEM_TARGET_TYPE_NONE", "nil, 'none'", 2)
+    changed = replace(changed, pollen, fixed)
     -- Mandible's damage estimate references a name local to another item.
     -- Reuse this callback's current list. Unknown risk must not imply zero damage.
     changed = replace(changed, "local enemyDamage = 0\n\t\t\tfor _, enemyHero in pairs(nEnemyHeroes) do",

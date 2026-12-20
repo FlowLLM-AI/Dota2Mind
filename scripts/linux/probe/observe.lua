@@ -18,6 +18,10 @@ function AbilityUsageThink()
     local team, id, name = GetTeam(), bot:GetPlayerID(), bot:GetUnitName()
     local pos = bot:GetLocation()
     local seq = count
+    if bot.mindPollenChecked and not bot.mindPollenLogged then
+        record(string.format("MIND_POLLEN %d %d %.2f", team, id, t))
+        bot.mindPollenLogged = true
+    end
     if bot.mindRallyAt and t - bot.mindRallyAt <= 10 then
         local mode = bot:GetActiveMode()
         local pushing = mode == BOT_MODE_PUSH_TOWER_TOP or mode == BOT_MODE_PUSH_TOWER_MID or mode == BOT_MODE_PUSH_TOWER_BOT

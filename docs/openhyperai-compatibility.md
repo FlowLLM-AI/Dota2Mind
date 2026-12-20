@@ -129,3 +129,11 @@ done
 - [距离计算的错误处理](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/aba_global_overrides.lua#L86-L101)在目标无效时试图打印调用栈。游戏沙箱没有 `debug`，导致回调在返回上游约定的距离 1000 之前中断。对五处实际调用增加存在性检查。缺少调试库时保留原有返回值，逐次记录 `MIND_FALLBACK`，汇总到 `fallback_calls`。这并未消除无效目标的来源，回退次数仍需跟踪。
 
 对生成的 Lua 副本做了 18 项断言，覆盖有无调试库、距离参数、敌方伤害、空列表、野区风险缺失与主动推进门槛。真实对局中的触发次数另见[完整对战记录](linux-validation.md)。
+
+## 四路并发出现的空坐标
+
+同一组脚本先后换边两局都通过。随后四局中的两局分别出现 2,261 和 1,466 条 `GetUnitToLocationDistance parameter 2: expected vectorws but got void`，两局各打印 10 条 Lua 运行时异常。原始参数错误数、脚本异常数和受影响局数要分开记录。仅从同时开了四局无法推断是并发引起的。
+
+异常栈指向 [J.GetEnemiesNearLoc](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/FunLib/jmz_func.lua#L497-L517) 的距离计算。[花粉袋分支](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L6091-L6134)直接传入 `botLocation`，但这个变量只在其他函数中声明。取出旧版物品函数和距离函数，用相同模拟目标重现了空值。旧日志没有完整调用栈，不能证明每条错误都来自同一件物品。
+
+改为每次读取持有者的 `bot:GetLocation()`。两处释放逻辑都按[物品分发器](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/cb814c6c8dc51ed08045d6efd9f4a48147992711/bots/ability_item_usage_generic.lua#L1031-L1055)要求返回无目标类型 `'none'`。加了移动前后坐标和返回值检查，正反运行副本各通过 28 项断言。真实比赛中，每名英雄首次成功执行这项附近敌人查询后，在下一次采样打印 `MIND_POLLEN`。该记录只证明分支已执行，不能当成道具生效的证据。

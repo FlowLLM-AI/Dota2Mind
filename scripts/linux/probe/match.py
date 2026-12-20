@@ -40,6 +40,7 @@ def inspect_log(lines, lineup, exit_code):
     started = ended = False
     picked, heroes, evidence, faults = {}, {}, [], set()
     rally = pushing = fallbacks = 0
+    pollen = set()
     rejected, requests, samples, delays = Counter(), set(), [], []
     for line in lines:
         line = line.rstrip()
@@ -94,6 +95,8 @@ def inspect_log(lines, lineup, exit_code):
         if not started:
             continue
         fields = line.split()
+        if line.startswith("MIND_POLLEN ") and len(fields) == 4:
+            pollen.add(int(fields[2]))
         if line.startswith("MIND_RALLY ") and not ended:
             rally += 1
             pushing += int(fields[-1] == "1")
@@ -151,6 +154,7 @@ def inspect_log(lines, lineup, exit_code):
                 winner=SIDES.get(winner), winning_roster=group, heroes=[heroes.get(i) for i in range(10)],
                 game_seconds=(signout or evidence)[-1]["seconds"] if winner else None, speed=speed,
                 rally_samples=rally, pushing_samples=pushing, fallback_calls=fallbacks,
+                pollen_players=sorted(pollen),
                 requests=len(requests), replies=len(delays), rejected=dict(rejected),
                 p95_ms=sorted(delays)[math.ceil(.95 * len(delays))-1] if delays else None)
 

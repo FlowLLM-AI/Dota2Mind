@@ -41,6 +41,7 @@ fixture | sed 's/antimage/axe/' | reject "wrong hero"
 fixture | sed 's/ ok / bad /' | reject "mismatch"
 fixture | sed '1d' | reject "not started"
 for message in "Script Runtime Error" "MIND_ERROR" "FATAL ERROR" \
+    "GetUnitToLocationDistance parameter 2: expected vectorws but got void." \
     "NumQueuedActions called on an entity that isn't the currently running bot or its minions!" \
     "GetMaxHealth called on an entity that cannot be seen!"; do
     { fixture; echo "$message"; } | reject "$message"
